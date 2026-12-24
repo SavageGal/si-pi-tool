@@ -79,7 +79,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install pillow
+      - run: pip install pillow pywinauto
       - run: choco install kicad --yes --no-progress
       - name: Install the button in KiCad and use it
         run: python packaging/kicad_button_test.py examples/hdmi-mipi-bridge/antmicro-hdmi-mipi-bridge-hw.kicad_pcb kicad-screenshots

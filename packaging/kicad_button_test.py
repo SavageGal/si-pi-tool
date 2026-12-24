@@ -16,12 +16,25 @@ import time
 from pathlib import Path
 
 from PIL import ImageGrab
+from pywinauto import Desktop
 
 PLUGIN = "com.github.savagegal.sipi"
 
 
-def keys(text):
-    subprocess.run(["powershell", "-Command", f"(New-Object -ComObject WScript.Shell).SendKeys('{text}')"], check=False)
+def answer_questions(process):
+    """Click through what KiCad asks at its first start, and say what it was."""
+    for window in Desktop(backend="win32").windows(process=process, visible_only=True):
+        try:
+            buttons = {b.window_text().replace("&", ""): b for b in window.descendants(class_name="Button") if b.is_visible()}
+            if window.window_text().endswith("PCB Editor") or not buttons:
+                continue
+            print("KiCad shows", repr(window.window_text()), sorted(buttons), flush=True)
+            for name in ("Finish", "Next >", "OK", "Yes", "Continue", "Close", "Cancel"):
+                if name in buttons and buttons[name].is_enabled():
+                    buttons[name].click()
+                    break
+        except Exception as error:  # the window may close meanwhile
+            print("  ", type(error).__name__, error, flush=True)
 
 
 def main(board, folder):
@@ -42,7 +55,7 @@ def main(board, folder):
     environment = Path(os.environ["LOCALAPPDATA"]) / "KiCad" / "10.0" / "python-environments" / PLUGIN
     code = "from kipy import KiCad; print(KiCad().get_board().name)"
     try:
-        end, python = time.monotonic() + 600, None
+        end, python = time.monotonic() + 420, None
         while True:
             time.sleep(5)
             ImageGrab.grab().save(folder / "kicad.png")
@@ -55,7 +68,7 @@ def main(board, folder):
                 print("KiCad is not ready:", found.stderr.strip().splitlines()[-1:])
             if time.monotonic() > end:
                 raise SystemExit(f"KiCad did not get ready. Environment: {python}, packages there: {bool(ready)}")
-            keys("{ESC}")  # the questions of a first start
+            answer_questions(app.pid)
         print("KiCad made the environment and has the board open:", found.stdout.strip())
         done = subprocess.run([str(python), str(source / "check_board.py")], capture_output=True, text=True, timeout=400)
         print(done.stdout[-300:], done.stderr[-2000:])
