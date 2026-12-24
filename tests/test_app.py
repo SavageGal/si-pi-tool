@@ -114,3 +114,21 @@ def test_assumed_targets_are_shown_and_can_be_switched_off(api, board):
     opened["rows"]["loads"] = []
     api.check(opened["rows"], opened["extra"], dict(LIMITS, typical_targets=False))
     assert not any(r.target for r in api._signals[1])
+
+
+def test_accepting_and_comparing(api, board, tmp_path):
+    opened = api.open_board(str(board))
+    opened["rows"]["loads"] = []
+    first = api.check(opened["rows"], opened["extra"], LIMITS)
+    problem = first["problems"][0]
+    assert api.accept(problem["where"], problem["check"], "seen") == {"file": "board.accepted.json"}
+    older = tmp_path / "older.kicad_pcb"
+    shutil.copy(board, older)
+    assert api.compare_with(str(older)) == {"file": "older.kicad_pcb"}
+    second = api.check(opened["rows"], opened["extra"], LIMITS)
+    assert [p["reason"] for p in second["problems"] if p["where"] == problem["where"] and p["check"] == problem["check"]] == ["seen"]
+    assert "Changes since older.kicad_pcb" in second["report"]
+    api.accept(problem["where"], problem["check"], None)
+    api.compare_with("")
+    third = api.check(opened["rows"], opened["extra"], LIMITS)
+    assert third["problems"] == first["problems"] and "Changes since" not in third["report"]

@@ -5,6 +5,7 @@ from html import escape
 from .analysis import find_pairs, find_rails, ground_area
 from .model import arc_points
 from .power import BAND, FAR, KEPT, RIPPLE, STEP
+from .review import Review, find_problems
 
 LENGTH_NOTE = ("Length is all the track on each net, including any branches. "
                "It leaves out the height of vias and stops at series parts.")
@@ -18,46 +19,18 @@ def _routed(copper):
     return _num(copper.length, 3) if copper.length else "no track"
 
 
-def problems(results, limits):
-    """Every failed check in words, with the signals that share it."""
+def _grouped(problems):
+    """(signals, text) pairs, with the signals that share a text together."""
     found = {}
-    for r in results:
-        if r.impedance_status == "fail":
-            shape = f"{r.width:g} mm wide" + (f", {r.gap:g} mm apart" if r.gap else "")
-            text = (f"Typical impedance is {r.impedance:.0f} ohm. The target is {r.target_text} ohm"
-                    f"{f', typical for {r.interface}' if r.interface else ''}, plus or minus {limits.tolerance:g}%. The track there is {shape}.{_ways(r)}")
-            found.setdefault(text, []).append(r.name)
-        if r.skew_status == "fail":
-            time = "" if r.skew is None else f", or {r.skew:.1f} ps"
-            limit = f"{limits.skew:g} ps" if r.length_limit is None else f"{r.length_limit:g} mm, from the board's own rules"
-            found.setdefault(f"The two sides differ by {r.mismatch:.2f} mm{time}. The limit is {limit}. "
-                             f"Lengthen {r.shorter} to match.", []).append(r.name)
-        for b in r.breaks:
-            found.setdefault(f"{b.text[0].upper()}{b.text[1:]}.", []).append(r.name)
-        if r.crosstalk_status == "fail":
-            beside = " and ".join(f"{name} ({length:.1f} mm alongside)" for name, length in r.crosstalk_from)
-            found.setdefault(f"Crosstalk can reach {r.crosstalk:.1f}% of the neighbours' voltage, from {beside}. The limit is "
-                             f"{limits.crosstalk:g}%. {_more_space(r)}",
-                             []).append(r.name)
-        for v in r.via_problems:
-            found.setdefault(f"{v.text}.", []).append(r.name)
+    for p in problems:
+        for text in p.texts:
+            found.setdefault(text, []).append(p.where)
     return [(", ".join(names), text) for text, names in found.items()]
 
 
-def _ways(r):
-    """Changes that would reach the target impedance, layer by layer."""
-    ways = {}
-    for fix in r.fixes:
-        ways.setdefault(fix.layer, []).append(fix)
-    return "".join(f" To reach about {sum(f.impedance for f in fixes) / len(fixes):.0f} ohm on {layer}, use "
-                   f"{', or '.join(f.text for f in fixes)}." for layer, fixes in ways.items())
-
-
-def _more_space(r):
-    if r.clear_space is None:
-        return "More space between them or a shorter run side by side lowers it."
-    return (f"Keeping {r.clear_space:g} mm clear beside this signal would meet it. "
-            "So can a shorter run side by side.")
+def problems(results, limits, power=()):
+    """Every failed check in words, with the signals that share it."""
+    return _grouped(find_problems(results, limits, power))
 
 
 def _notes(results, limits):
@@ -139,41 +112,39 @@ def _capacitor_table(power):
               _dash(r.impedance, 2), _dash(r.target, 2)] for r in power])
 
 
-def _power_problems(power):
-    for r in power:
-        where = f"{r.part} on {r.net}"
-        if r.drop_status == "fail":
-            yield where, (f"{r.drop_note[0].upper()}{r.drop_note[1:]}." if r.volts is None else
-                          f"The worst pin gets {r.volts:.3f} V. It needs at least {r.minimum:.3f} V.")
-        if r.capacitor_status == "fail":
-            if not r.capacitors:
-                yield where, "No capacitor joins this net to ground."
-            else:
-                if r.farthest_pin > FAR:
-                    yield where, f"The nearest capacitor to one pin is {r.farthest_pin:.1f} mm away. The limit is {FAR:g} mm."
-                if r.target is not None and r.impedance > r.target:
-                    yield where, (f"The capacitors reach {r.impedance:.2f} ohm. The limit for this current is "
-                                  f"{r.target:.2f} ohm.")
-
-
 def _dash(value, digits):
     return "-" if value is None else f"{value:.{digits}f}"
 
 
-def _tables(board, results, limits, power):
+def _changes(review):
+    note = f"{review.unchanged} other problem{'s are' if review.unchanged != 1 else ' is'} the same as before."
+    return (f"Changes since {review.older}", f"{note} {review.older_note}".strip(),
+            ["Change", "Where", "Check", "Detail"], [list(c) for c in review.changes])
+
+
+def _tables(board, results, limits, power, review):
     """Yield (title, note, headings, rows) for each section."""
+    if review.older:
+        yield _changes(review)
     yield _signal_table(results, limits)
     if power:
         yield _power_table(power)
         yield _capacitor_table(power)
     place = f"Positions are X, Y in millimetres, as {board.program} shows them." if any(r.breaks or r.via_problems for r in results) else ""
     yield ("Problems", place,
-           ["Where", "Problem"], [list(p) for p in [*problems(results, limits), *_power_problems(power)]])
+           ["Where", "Problem"], [list(p) for p in _grouped(review.problems)])
+    if review.accepted:
+        yield ("Accepted", "These fail, but were accepted with a reason. One that gets worse comes back as a problem.",
+               ["Where", "Check", "Now", "Reason"],
+               [[p.where, p.check, p.amount, reason] for p, reason in review.accepted])
     grouped = {}
     power_notes = [(f"{r.part} on {r.net}", f"{kind}: {note}") for r in power
                    for kind, note, status in (("voltage drop", r.drop_note, r.drop_status),
                                               ("capacitors", r.capacitor_note, r.capacitor_status))
                    if note and status != "fail"]
+    for entry in review.stale:
+        grouped.setdefault("an accepted problem is gone, so it can be taken off the list", []).append(
+            f"{entry['where']} ({entry['check'].lower()})")
     for name, note in [*_notes(results, limits), *power_notes]:
         grouped.setdefault(note, []).append(name)
     if grouped:
@@ -229,13 +200,16 @@ def _warnings(board):
                "Fill them in KiCad (press B) and save, or they count as empty.")
 
 
-def text_report(board, results, limits, power=()):
+def text_report(board, results, limits, power=(), review=None):
+    review = review or Review(find_problems(results, limits, power))
     lines = [board.title, ", ".join(_facts(board))]
     lines += [f"Warning: {w}" for w in _warnings(board)]
-    for title, note, headings, rows in _tables(board, results, limits, power):
+    for title, note, headings, rows in _tables(board, results, limits, power, review):
         lines += ["", title.upper()]
         if not rows:
             lines.append("None found.")
+            if review.older and title.startswith("Changes"):
+                lines.append(note)
             continue
         if len(headings) == 2:
             lines += [f"{a}: {b}" for a, b in rows]
@@ -263,7 +237,7 @@ def _drawing(board, results):
     for t in board.tracks:
         line = path(arc_points(t.start, t.mid, t.end) if t.mid else [t.start, t.end])
         if t.net in status:
-            kind = {"pass": "pass", "fail": "fail"}.get(status[t.net], "open")
+            kind = {"pass": "pass", "accepted": "pass", "fail": "fail"}.get(status[t.net], "open")
             bright.append(f'<path class="{kind}" stroke-width="{t.width:g}" d="{line}">'
                           f"<title>{escape(t.net)} on {escape(t.layer)}: {status[t.net]}</title></path>")
         else:
@@ -276,7 +250,7 @@ def _drawing(board, results):
             f'viewBox="{x0 - 1:g} {y0 - 1:g} {x1 - x0 + 2:g} {y1 - y0 + 2:g}">'
             f'{outline}{"".join(plain)}{"".join(bright)}{marks}</svg>'
             '<p>All copper layers, seen from the top. Checked signals: <b class="fail">red fails</b>, '
-            '<b class="pass">blue passes</b>, <b class="open">purple could not be fully checked</b>. '
+            '<b class="pass">blue passes or was accepted</b>, <b class="open">purple could not be fully checked</b>. '
             "Circles mark plane breaks and via problems. Hover over a track to see its net.</p>")
 
 
@@ -295,14 +269,17 @@ b.fail,td.fail{color:var(--fail)}b.pass{color:var(--pass)}b.open{color:var(--ope
 """
 
 
-def html_report(board, source, results, limits, power=()):
+def html_report(board, source, results, limits, power=(), review=None):
+    review = review or Review(find_problems(results, limits, power))
     parts = [f"<h1>{escape(board.title)}</h1>", f"<p>{escape(source)}: {escape(', '.join(_facts(board)))}</p>"]
     parts += [f'<p class="warn">{escape(w)}</p>' for w in _warnings(board)]
     parts.append(_drawing(board, results))
-    for title, note, headings, rows in _tables(board, results, limits, power):
+    for title, note, headings, rows in _tables(board, results, limits, power, review):
         parts.append(f"<h2>{escape(title)}</h2>")
         if not rows:
             parts.append("<p>None found.</p>")
+            if review.older and title.startswith("Changes"):
+                parts.append(f"<p>{escape(note)}</p>")
             continue
         head = "".join(f'<th scope="col">{escape(h)}</th>' for h in headings)
         words = ' class="words"' if len(headings) == 2 else ""

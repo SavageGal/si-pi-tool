@@ -117,6 +117,20 @@ typical inductances and 70% of the marked value, and it leaves out the planes an
 
 The currents in the sample's power file come from datasheets, and its guesses are marked with `"estimate": true`.
 
+## Compare versions and accept problems
+
+    python -m sipi new.kicad_pcb --compare old.kicad_pcb
+
+The report then starts with what is new, worse, better and fixed. Both boards are checked with the same limits, targets
+and currents. A problem that is gone because its signal was removed, or because a check could not run, is listed as
+that and not as fixed.
+
+    python -m sipi board.kicad_pcb --accept USB Crosstalk "runs together for 2 mm only"
+
+An accepted problem no longer fails, and the report lists it with its reason. It comes back once it is more than 5%
+worse than when it was accepted. The list is kept in `board.accepted.json` beside the board, so that it can go into
+version control. In the app, both are at the top of the left side.
+
 ## Limits
 
 - Pairs and rails are recognised from net names (`_P`/`_N`, `+`/`-`, `3V3`, `VDD`, ...).

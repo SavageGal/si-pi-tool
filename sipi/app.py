@@ -24,6 +24,7 @@ from .analysis import find_pairs  # noqa: E402
 from .kicad import BoardError  # noqa: E402
 from .power import PowerFileError, check_power, read_setup, template  # noqa: E402
 from .report import html_report  # noqa: E402
+from .review import AcceptedFileError, accept, accepted_file, check_older, compare, find_problems, read_accepted, review  # noqa: E402
 from .interfaces import interface_of  # noqa: E402
 from .signal import Limits, check_signals, target_impedance  # noqa: E402
 
@@ -95,7 +96,7 @@ def _guarded(method):
         with self._lock:
             try:
                 return method(self, *args)
-            except (BoardError, PowerFileError) as error:
+            except (AcceptedFileError, BoardError, PowerFileError) as error:
                 return {"error": str(error)}
             except OSError as error:
                 return {"error": f"{error.strerror or error}: {error.filename or ''}".rstrip(": ")}
@@ -113,6 +114,8 @@ class Api:
         self._data = data or _data_folder()
         self._examples = examples or _examples_folder()
         self._board = self._path = self._report = self._signals = None
+        self._older = self._older_checked = None  # (path, board), and (limits, targets, rows), result
+        self._problems = []
 
     @_guarded
     def start(self):
@@ -137,6 +140,28 @@ class Api:
     @_guarded
     def open_board(self, path):
         path = Path(path)
+        board = self._read(path)
+        if isinstance(board, dict):
+            return board
+        note = None
+        try:
+            rows, extra = power_rows(board, self._power_file(path))
+        except PowerFileError as error:
+            # The board is still worth showing. Saving is off, so the file stays as it is.
+            rows, extra, note = {kind: [] for kind in KINDS}, None, str(error)
+        self._board, self._path, self._signals, self._report = board, path, None, None
+        self._older = self._older_checked = None
+        self._problems = []
+        self._remember(path)
+        return {"path": str(path), "file": path.name, "title": board.title, "rows": rows, "extra": extra,
+                "values": {p.reference: p.value for p in board.parts}, "powerNote": note,
+                "targets": self._stored("targets.json", {}).get(str(path), []),
+                "signals": sorted({p.name for p in find_pairs(board)}), "assumed": assumed_targets(board),
+                "rules": sorted(set(board.length_limits.values())),
+                "powerFile": self._power_file(path).name, "saved": self._power_file(path).exists()}
+
+    def _read(self, path):
+        """The board, or a message for the page when KiCad is needed first."""
         if path.suffix.lower() not in BOARD_TYPES:
             raise BoardError(f"{path.name} is not a board. Choose a KiCad .kicad_pcb or an Altium .PcbDoc file.")
         kicad = None
@@ -145,21 +170,40 @@ class Api:
             if not kicad:
                 return {"needsKicad": f"The app uses KiCad {OLDEST_KICAD} or newer to read Altium boards. It is free, "
                                       "and it was not found on this computer."}
-        board = open_board(path, kicad)
-        note = None
-        try:
-            rows, extra = power_rows(board, self._power_file(path))
-        except PowerFileError as error:
-            # The board is still worth showing. Saving is off, so the file stays as it is.
-            rows, extra, note = {kind: [] for kind in KINDS}, None, str(error)
-        self._board, self._path, self._signals, self._report = board, path, None, None
-        self._remember(path)
-        return {"path": str(path), "file": path.name, "title": board.title, "rows": rows, "extra": extra,
-                "values": {p.reference: p.value for p in board.parts}, "powerNote": note,
-                "targets": self._stored("targets.json", {}).get(str(path), []),
-                "signals": sorted({p.name for p in find_pairs(board)}), "assumed": assumed_targets(board),
-                "rules": sorted(set(board.length_limits.values())),
-                "powerFile": self._power_file(path).name, "saved": self._power_file(path).exists()}
+        return open_board(path, kicad)
+
+    @_guarded
+    def compare_with(self, path):
+        """Compare every following check with an older version, or with none for an empty path."""
+        self._older = self._older_checked = None
+        if not path:
+            return {"file": None}
+        path = Path(path)
+        board = self._read(path)
+        if isinstance(board, dict):
+            return board
+        self._older = path, board
+        return {"file": path.name}
+
+    @_guarded
+    def accept(self, where, check, reason):
+        """Accept a problem for a reason, or take that back when there is none."""
+        problem = next(p for p in self._problems if (p.where, p.check) == (where, check))
+        accept(accepted_file(self._path), problem, reason)
+        return {"file": accepted_file(self._path).name}
+
+    def _compare(self, reviewed, checked, limits, targets, rows, extra):
+        path, board = self._older
+        key = json.dumps([vars(limits), targets, rows if checked[1] else None], sort_keys=True)
+        if not self._older_checked or self._older_checked[0] != key:
+            with tempfile.TemporaryDirectory() as folder:
+                now = Path(folder) / "now.power.json"
+                now.write_text(power_text(rows, extra or {}), encoding="utf-8")
+                files = [now, self._power_file(path)] if checked[1] else []
+                self._older_checked = key, check_older(board, limits, targets, files)
+        older, reviewed.older_note = self._older_checked[1]
+        reviewed.older = path.name
+        reviewed.changes, reviewed.unchanged = compare(older, checked, limits)
 
     @_guarded
     def check(self, rows, extra, limits, targets=()):
@@ -183,8 +227,17 @@ class Api:
                 power = check_power(self._board, self._setup(rows, extra))
             except PowerFileError as error:
                 note = f"Power was not checked: {error}."
-        self._report = html_report(self._board, self._path.name, results, limits, power)
+        checked = results, power
+        self._problems = find_problems(results, limits, power)
+        results, power, reviewed = review(results, limits, power, read_accepted(accepted_file(self._path)))
+        if self._older:
+            self._compare(reviewed, checked, limits, targets, rows, extra)
+        self._report = html_report(self._board, self._path.name, results, limits, power, reviewed)
+
+        def row(problem, reason=None):
+            return {"where": problem.where, "check": problem.check, "amount": problem.amount, "reason": reason}
         return {"report": self._report, "note": note,
+                "problems": [row(p) for p in reviewed.problems] + [row(*a) for a in reviewed.accepted],
                 "failed": sum(r.status == "fail" for r in results) + sum(r.status == "fail" for r in power),
                 "unknown": sum(r.amps is None for r in power)}
 

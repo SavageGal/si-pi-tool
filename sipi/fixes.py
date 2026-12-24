@@ -34,7 +34,7 @@ class Fix:
         if self.new_width and self.new_gap:
             change = f"{self.new_width:g} mm wide tracks {self.new_gap:g} mm apart"
         elif self.new_width:
-            kept = "" if self.gap is None else f" with the {self.gap:g} mm gap"
+            kept = "" if self.gap is None else f", moved apart to keep the {self.gap:g} mm gap"
             change = f"{self.new_width:g} mm wide tracks instead of {self.width:g} mm{kept}"
         else:
             change = f"a {self.new_gap:g} mm gap instead of {self.gap:g} mm"

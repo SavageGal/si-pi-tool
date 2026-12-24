@@ -49,6 +49,9 @@ input.need,input:invalid{border-color:var(--fail)}
 details{border-top:1px solid var(--line);padding:9px 0}summary{cursor:pointer;font-weight:600}
 summary span{font-weight:400;color:var(--soft)}details .hint{margin:6px 0}
 #d-targets button{margin-top:6px;padding:3px 10px}#d-targets td button{margin:0;padding:3px 7px}
+#d-problems div>div{border-top:1px solid var(--line);padding:6px 0;display:flex;gap:8px;align-items:flex-start}
+#d-problems div>div>span{flex:1;overflow-wrap:anywhere}#d-problems small{display:block;color:var(--soft)}#d-problems button{padding:3px 10px}
+#d-compare button{padding:3px 10px}#form h2{margin-top:14px}#ask input{margin-bottom:14px}
 #limits label{display:flex;align-items:center;gap:10px;padding:4px 0}#limits label span{flex:1}#limits input{width:84px}#limits input[type=checkbox]{width:auto}
 #actions{padding:12px 16px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px}
 #state{flex:1;color:var(--soft);font-size:12px;line-height:1.3}
@@ -82,6 +85,10 @@ dialog form{display:flex;justify-content:flex-end;gap:8px}
 <main id="work" hidden>
  <section id="side" aria-label="Values for the checks">
   <div id="form">
+   <details id="d-problems" hidden><summary></summary>
+    <p class="hint">Accept a problem that you have looked at and can live with. It then stops failing, unless it gets worse.</p><div></div></details>
+   <details id="d-compare"><summary>Compare with an older version</summary>
+    <p class="hint" id="older"></p><button id="pickolder">Choose the older board</button> <button id="dropolder" hidden>Stop comparing</button></details>
    <h2>Chip currents</h2>
    <p class="hint" id="chiphint"></p>
    <div id="loads"></div>
@@ -113,7 +120,7 @@ dialog form{display:flex;justify-content:flex-end;gap:8px}
  </section>
 </main>
 <div id="busy" role="status" hidden><i></i><span></span></div>
-<dialog id="ask"><h2></h2><p></p><pre hidden></pre><form method="dialog"></form></dialog>
+<dialog id="ask"><h2></h2><p></p><pre hidden></pre><input type="text" hidden><form method="dialog"></form></dialog>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -121,12 +128,15 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const api = () => window.pywebview.api;
 let board = null, unsaved = false, working = false, limits = {};
 
-function ask(title, text, buttons = ["Close"], detail = "") {
+function ask(title, text, buttons = ["Close"], detail = "", label = "") {
   const box = $("#ask");
   box.querySelector("h2").textContent = title;
   box.querySelector("p").textContent = text;
   const pre = box.querySelector("pre");
   pre.textContent = detail; pre.hidden = !detail;
+  const line = box.querySelector("input");  // for a typed answer, which the caller reads afterwards
+  line.hidden = !label; line.value = ""; line.ariaLabel = label; line.placeholder = label;
+  line.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); box.close(String(buttons.length - 1)); } };
   box.querySelector("form").replaceChildren(...buttons.map((b, i) =>
     el("button", {value: String(i), textContent: b, className: i === buttons.length - 1 ? "main" : ""})));
   box.returnValue = "";
@@ -257,6 +267,47 @@ function drawTargets() {
   })] : []);
 }
 
+function drawProblems(problems) {
+  const box = $("#d-problems"), open = problems.filter(p => p.reason == null).length;
+  box.hidden = !problems.length;
+  box.querySelector("summary").replaceChildren("Problems", el("span", {textContent: ` (${open} open, ${problems.length - open} accepted)`}));
+  box.querySelector("div").replaceChildren(...problems.map(p => {
+    const button = el("button", {textContent: p.reason == null ? "Accept" : "Undo", ariaLabel: `${p.reason == null ? "Accept" : "Undo"} ${p.check} on ${p.where}`});
+    button.onclick = async () => {
+      let reason = null;
+      if (p.reason == null) {
+        if (await ask("Accept this problem?", `${p.check} on ${p.where}: ${p.amount}. Others who open this board will see your reason.`,
+            ["Cancel", "Accept"], "", "Why is this fine?") !== 1) return;
+        reason = $("#ask input").value.trim() || "no reason given";
+      }
+      const done = await busy("", () => api().accept(p.where, p.check, reason));
+      if (done?.error) return void ask("That was not saved", done.error, ["Close"], done.detail);
+      if (done) await check();
+    };
+    return el("div", {}, el("span", {}, `${p.where}: ${p.check.toLowerCase()}`, el("small", {textContent: p.reason == null ? p.amount : `${p.amount}. Accepted: ${p.reason}`})), button);
+  }));
+}
+
+function drawOlder(file) {
+  $("#older").textContent = file ? `The report starts with what changed since ${file}.` : "The report then starts with what is new, worse and fixed.";
+  $("#dropolder").hidden = !file;
+}
+
+async function compareWith(path) {
+  const done = await busy(path ? "Reading the older board" : "", () => api().compare_with(path));
+  if (!done) return;
+  if (done.error || done.needsKicad) return void ask("The older board could not be opened", done.error || done.needsKicad, ["Close"], done.detail);
+  drawOlder(done.file);
+  await check();
+  $("#report").contentDocument?.scrollingElement?.scrollTo(0, 0);
+}
+
+async function chooseOlder() {
+  const picked = await busy("", () => api().choose_board());
+  if (picked?.error) return void ask("The file list could not be opened", picked.error, ["Close"], picked.detail);
+  if (picked?.path) await compareWith(picked.path);
+}
+
 async function openBoard(call) {
   if (unsaved && await ask("Open another board?", `Your changes to ${board.powerFile} are not saved.`,
       ["Keep editing", "Open without saving"]) !== 1) return;
@@ -282,6 +333,8 @@ async function openBoard(call) {
   $("#message").hidden = true;
   $("#export").disabled = true;
   drawForm();
+  drawProblems([]);
+  drawOlder(null);
   $("#form").scrollTop = 0;
   await check();
 }
@@ -310,6 +363,7 @@ async function check() {
   frame.addEventListener("load", () => { frame.contentDocument.scrollingElement.scrollTop = top; }, {once: true});
   frame.srcdoc = done.report;
   $("#export").disabled = false;
+  drawProblems(done.problems);
   const note = done.note || (done.unknown ? `${done.unknown} ${done.unknown === 1 ? "supply has" : "supplies have"} no current yet, so voltage drop there is not checked.` : "");
   $("#message").textContent = board.powerNote || note;
   $("#message").className = done.note ? "bad" : "";
@@ -336,6 +390,8 @@ $("#open").onclick = $("#another").onclick = choose;
 $("#sample").onclick = () => openBoard(() => api().open_sample());
 $("#run").onclick = check;
 $("#save").onclick = save;
+$("#pickolder").onclick = chooseOlder;
+$("#dropolder").onclick = () => compareWith("");
 $("#addtarget").onclick = () => { board.targets.push(["", ""]); drawTargets(); $("#d-targets tr:last-child input").focus(); };
 $("#export").onclick = saveReport;
 $("#form").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.type === "number") check(); });

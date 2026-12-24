@@ -8,6 +8,8 @@ from .altium import open_board
 from .kicad import BoardError
 from .power import PowerFileError, check_power, read_setup, template
 from .report import html_report, text_report
+from .review import (POWER_CHECKS, SIGNAL_CHECKS, AcceptedFileError, accept, accepted_file, check_older, compare,
+                     find_problems, read_accepted, review)
 from .signal import Limits, check_signals
 
 
@@ -60,6 +62,13 @@ def main(argv=None):
                         help="power file (default: the board's name with .power.json, if it exists)")
     parser.add_argument("--power-template", type=Path, metavar="FILE",
                         help="write a power file to fill in, then stop")
+    parser.add_argument("--compare", type=Path, metavar="OLDER",
+                        help="an older version of the board; the report then starts with what changed")
+    parser.add_argument("--accept", nargs=3, action="append", default=[], metavar=("WHERE", "CHECK", "REASON"),
+                        help="accept a problem, such as --accept USB Crosstalk 'short run'; an empty reason takes it "
+                             "back. Checks: " + ", ".join([*SIGNAL_CHECKS, *POWER_CHECKS]))
+    parser.add_argument("--accepted", type=Path, metavar="FILE",
+                        help="list of accepted problems (default: the board's name with .accepted.json)")
     parser.add_argument("--kicad-cli", metavar="FILE",
                         help="KiCad's kicad-cli program, which converts Altium boards (default: look for it)")
     args = parser.parse_args(argv)
@@ -79,12 +88,26 @@ def main(argv=None):
         results = check_signals(board, limits, args.impedance)
         power_file = args.power or args.board.with_suffix(".power.json")
         power = check_power(board, read_setup(power_file, board)) if args.power or power_file.exists() else []
+        accepted = args.accepted or accepted_file(args.board)
+        for where, check, reason in args.accept:
+            problem = next((p for p in find_problems(results, limits, power)
+                            if p.where == where and p.check.lower() == check.lower()), None)
+            if not problem:
+                raise AcceptedFileError(f"there is no {check} problem on {where} to accept")
+            accept(accepted, problem, reason.strip() or None)
+        checked = results, power
+        results, power, reviewed = review(results, limits, power, read_accepted(accepted))
+        if args.compare:
+            older, reviewed.older_note = check_older(open_board(args.compare, args.kicad_cli), limits, args.impedance,
+                                                     [power_file, args.compare.with_suffix(".power.json")] if power else [])
+            reviewed.older = args.compare.name
+            reviewed.changes, reviewed.unchanged = compare(older, checked, limits)
         if args.html:
-            args.html.write_text(html_report(board, args.board.name, results, limits, power), encoding="utf-8")
-    except (BoardError, PowerFileError, OSError) as error:
+            args.html.write_text(html_report(board, args.board.name, results, limits, power, reviewed), encoding="utf-8")
+    except (AcceptedFileError, BoardError, PowerFileError, OSError) as error:
         print(f"sipi: {error}", file=sys.stderr)
         return 2
-    print(text_report(board, results, limits, power))
+    print(text_report(board, results, limits, power, reviewed))
     if any(r.routed and r.target is None for r in results):
         print("\nSome signals have no target impedance. Give one with --impedance, such as --impedance 'USB*=90'.")
     if not power:

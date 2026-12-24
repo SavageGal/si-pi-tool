@@ -126,6 +126,8 @@ class SignalResult:
             found.add(self.skew_status)
         if "fail" in found:
             return "fail"
+        if "accepted" in found:
+            return "accepted"
         return found.pop() if len(found) == 1 else "part checked"
 
 
