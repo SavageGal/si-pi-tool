@@ -195,7 +195,7 @@ class _Checker:
             result.within = float(w[inside].sum() / (w.sum() + unreferenced))
             result.impedance_status = "pass" if abs(result.impedance - result.target) <= allowed else "fail"
         else:
-            result.impedance_note = "no target. Give one with --impedance"
+            result.impedance_note = "no target was given"
         return float(np.average(delays, weights=lengths))
 
     def _sections(self, nets):

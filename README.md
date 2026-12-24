@@ -1,13 +1,36 @@
 # sipi
 
-Signal and power integrity checks for circuit boards. This early version reads a KiCad board and
-checks its fast signals and power rails. Altium boards are not covered yet.
+Signal and power integrity checks for circuit boards. It reads KiCad and Altium boards and
+checks their fast signals and power rails.
 
-    pip install numpy scipy
+    pip install numpy scipy olefile
     python -m sipi examples/hdmi-mipi-bridge/antmicro-hdmi-mipi-bridge-hw.kicad_pcb --html report.html
 
 It needs Python 3.9 or newer. Keep the `.kicad_pro` file beside the board, because the target
 impedance comes from its net classes. To run the tests: `pip install pytest`, then `python -m pytest`.
+Set `KICAD_CLI` to KiCad 10's `kicad-cli` if the Altium test is skipped.
+
+## Altium boards
+
+    python -m sipi examples/titan/003-00004.PcbDoc --impedance "PER0*=100" --html titan.html
+
+This needs [KiCad 10](https://www.kicad.org/download/) or newer installed, because its command line converts the board.
+Altium itself is not needed. If KiCad is not found, give its program with `--kicad-cli`. Your file is not changed.
+
+- Net classes and impedance targets do not come across, so give each target with `--impedance SIGNAL=OHMS`.
+  `*` matches anything, and the option can be repeated. It also works for KiCad boards.
+- Positions in the report are Altium's own, in millimetres.
+- Internal planes are filled by KiCad with its own clearances, so their openings can differ slightly from Altium's.
+- On the Titan example, track lengths and vias matched the values stored in the Altium file.
+
+## Button in KiCad
+
+`kicad-plugin` adds a button to KiCad 10's PCB Editor that checks the open board, saved or not, and shows the report
+in your browser.
+
+1. Copy the `kicad-plugin` folder into `Documents/KiCad/10.0/plugins` (on Linux, `~/.local/share/kicad/10.0/plugins`).
+2. In KiCad, open Preferences > Preferences > Plugins and tick Enable KiCad API.
+3. Restart the PCB Editor. The button appears once KiCad has downloaded the Python packages, which takes a minute or two.
 
 ## Signal checks
 
@@ -15,7 +38,7 @@ They cover differential pairs, and single nets whose net class names an impedanc
 
 | Check | Passes when | Change it with |
 |---|---|---|
-| Impedance | the middle value along the track is within 10% of the target in the net class name, such as `100ohm` | `--tolerance` |
+| Impedance | the middle value along the track is within 10% of the target from the net class name, such as `100ohm`, or from `--impedance` | `--tolerance` |
 | Length mismatch | the two sides of a pair arrive within 2 ps | `--max-skew` |
 | Return plane | no more than 0.5 mm of track lacks a plane on the next layer, and no split is crossed | `--max-plane-gap` |
 
@@ -42,7 +65,8 @@ The checks then use the file whenever it sits beside the board. For a switching 
 | Capacitors | their impedance from 1 to 20 MHz lets half the current switch at once for a 5% voltage change, and every pin has one within 5 mm |
 
 The voltage drop solves the current through copper areas, tracks and vias on all layers, including beads and the
-ground return. Tests compare it with resistances worked out by hand. Capacitor impedance is an estimate: it uses
+ground return. Tests compare it with resistances worked out by hand. On 15 paths through real planes of the
+Titan board, a separate finite element solver (scikit-fem) agreed to about 2% on 14 and within 7% on the other. Capacitor impedance is an estimate: it uses
 typical inductances and 70% of the marked value, and it leaves out the planes and the regulator.
 
 The currents in the sample's power file come from datasheets, and its guesses are marked with `"estimate": true`.
@@ -54,7 +78,7 @@ The currents in the sample's power file come from datasheets, and its guesses ar
 - Vias, connectors, losses and crosstalk are not modelled, and dielectric constants are taken as fixed.
 - Solder mask is assumed to have a dielectric constant of 3.3 when the board does not give one.
 - Voltages assume that regulators give exactly their stated output. Heat is not checked.
-- Copper areas must be filled in KiCad before saving.
+- In a KiCad board, copper areas must be filled before saving.
 
 ## Licence
 
@@ -62,3 +86,6 @@ Apache License 2.0, see [LICENSE](LICENSE).
 
 `examples/hdmi-mipi-bridge` is from https://github.com/antmicro/hdmi-mipi-bridge
 (Copyright Antmicro, Apache License 2.0) and keeps its own licence file.
+
+`examples/titan/003-00004.PcbDoc` is the unchanged Titan PCI Express board from https://github.com/jsloan256/titan
+(commit 015399f), licensed under [CC BY 4.0](examples/titan/LICENSE).

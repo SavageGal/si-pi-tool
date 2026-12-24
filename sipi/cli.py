@@ -58,6 +58,8 @@ def main(argv=None):
         print(f"sipi: {error}", file=sys.stderr)
         return 2
     print(text_report(board, results, limits, power))
+    if any(r.routed and r.target is None for r in results):
+        print("\nSome signals have no target impedance. Give one with --impedance, such as --impedance 'USB*=90'.")
     if not power:
         print("\nPower was not checked. Use --power-template to make the file it needs.")
     if args.html:
