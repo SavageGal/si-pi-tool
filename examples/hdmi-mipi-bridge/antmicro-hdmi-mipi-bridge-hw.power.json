@@ -1,0 +1,328 @@
+{
+ "about": "Currents and limits for the sample board. Entries with estimate true are guesses.",
+ "sources": [
+  {
+   "part": "J6",
+   "net": "+3V3",
+   "volts": 3.3
+  },
+  {
+   "part": "J6",
+   "net": "+5V",
+   "volts": 5.0
+  }
+ ],
+ "regulators": [
+  {
+   "part": "IC1",
+   "input": "+3V3",
+   "output": "CH1_2V5",
+   "volts": 2.5
+  },
+  {
+   "part": "IC2",
+   "input": "+3V3",
+   "output": "CH1_1V2",
+   "volts": 1.2
+  },
+  {
+   "part": "IC3",
+   "input": "+3V3",
+   "output": "CH2_2V5",
+   "volts": 2.5
+  },
+  {
+   "part": "IC4",
+   "input": "+3V3",
+   "output": "CH2_1V2",
+   "volts": 1.2
+  }
+ ],
+ "series": [
+  {
+   "part": "FB10",
+   "ohms": 0.3,
+   "note": "Wurth 742792096, 0.3 ohm maximum"
+  },
+  {
+   "part": "FB11",
+   "ohms": 0.3,
+   "note": "Wurth 742792096, 0.3 ohm maximum"
+  },
+  {
+   "part": "FB12",
+   "ohms": 0.38,
+   "note": "Murata BLM18AG601SN1D, 0.38 ohm maximum"
+  },
+  {
+   "part": "FB2",
+   "ohms": 0.3,
+   "note": "Wurth 742792096, 0.3 ohm maximum"
+  },
+  {
+   "part": "FB3",
+   "ohms": 0.3,
+   "note": "Wurth 742792096, 0.3 ohm maximum"
+  },
+  {
+   "part": "FB4",
+   "ohms": 0.3,
+   "note": "Wurth 742792096, 0.3 ohm maximum"
+  },
+  {
+   "part": "FB5",
+   "ohms": 0.3,
+   "note": "Wurth 742792096, 0.3 ohm maximum"
+  },
+  {
+   "part": "FB6",
+   "ohms": 0.38,
+   "note": "Murata BLM18AG601SN1D, 0.38 ohm maximum"
+  },
+  {
+   "part": "FB8",
+   "ohms": 0.3,
+   "note": "Wurth 742792096, 0.3 ohm maximum"
+  },
+  {
+   "part": "FB9",
+   "ohms": 0.3,
+   "note": "Wurth 742792096, 0.3 ohm maximum"
+  },
+  {
+   "part": "R18",
+   "ohms": 0.02,
+   "note": "0 ohm link, assumed value"
+  },
+  {
+   "part": "R19",
+   "ohms": 0.02,
+   "note": "0 ohm link, assumed value"
+  },
+  {
+   "part": "R20",
+   "ohms": 0.02,
+   "note": "0 ohm link, assumed value"
+  },
+  {
+   "part": "R21",
+   "ohms": 0.02,
+   "note": "0 ohm link, assumed value"
+  },
+  {
+   "part": "R5",
+   "ohms": 0.02,
+   "note": "0 ohm link, assumed value"
+  },
+  {
+   "part": "R6",
+   "ohms": 0.02,
+   "note": "0 ohm link, assumed value"
+  },
+  {
+   "part": "R7",
+   "ohms": 0.02,
+   "note": "0 ohm link, assumed value"
+  },
+  {
+   "part": "R8",
+   "ohms": 0.02,
+   "note": "0 ohm link, assumed value"
+  }
+ ],
+ "loads": [
+  {
+   "part": "U1",
+   "net": "/Channel 1/CH1_AVDD33",
+   "amps": 0.0881,
+   "min_volts": 3.135,
+   "estimate": false,
+   "note": "AVDD33. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U1",
+   "net": "Net-(C10-Pad2)",
+   "amps": 0.0228,
+   "min_volts": 1.1,
+   "estimate": false,
+   "note": "VDD_MIPI. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U1",
+   "net": "Net-(C27-Pad2)",
+   "amps": 0,
+   "min_volts": 1.1,
+   "estimate": false,
+   "note": "VDDC2. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U1",
+   "net": "Net-(C5-Pad1)",
+   "amps": 0.0829,
+   "min_volts": 1.15,
+   "estimate": false,
+   "note": "AVDD12. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U1",
+   "net": "Net-(U1B-AVDD25)",
+   "amps": 0.0128,
+   "min_volts": 2.25,
+   "estimate": false,
+   "note": "AVDD25. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U1",
+   "net": "Net-(U1B-VDDC1)",
+   "amps": 0.0766,
+   "min_volts": 1.1,
+   "estimate": false,
+   "note": "VDDC1. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U1",
+   "net": "Net-(U1B-VDDIO1)",
+   "amps": 0.005,
+   "min_volts": 3.0,
+   "estimate": true,
+   "note": "VDDIO1. Guess: the datasheet table gives no clear value"
+  },
+  {
+   "part": "U1",
+   "net": "Net-(U1B-VDDIO2)",
+   "amps": 0.0009,
+   "min_volts": 3.0,
+   "estimate": false,
+   "note": "VDDIO2. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U2",
+   "net": "+3V3",
+   "amps": 0.001,
+   "min_volts": null,
+   "estimate": true,
+   "note": "VCC. Guess: ESD protection chip, draws very little"
+  },
+  {
+   "part": "U3",
+   "net": "+3V3",
+   "amps": 0.001,
+   "min_volts": null,
+   "estimate": true,
+   "note": "Vref1. Maximum for the TI PCA9517, used in place of the NXP part"
+  },
+  {
+   "part": "U3",
+   "net": "+5V",
+   "amps": 0.005,
+   "min_volts": null,
+   "estimate": true,
+   "note": "Vref2. Maximum for the TI PCA9517, used in place of the NXP part"
+  },
+  {
+   "part": "U4",
+   "net": "/Channel 2/CH2_AVDD33",
+   "amps": 0.0881,
+   "min_volts": 3.135,
+   "estimate": false,
+   "note": "AVDD33. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U4",
+   "net": "Net-(C31-Pad2)",
+   "amps": 0,
+   "min_volts": 1.1,
+   "estimate": false,
+   "note": "VDDC2. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U4",
+   "net": "Net-(C48-Pad1)",
+   "amps": 0.0829,
+   "min_volts": 1.15,
+   "estimate": false,
+   "note": "AVDD12. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U4",
+   "net": "Net-(C49-Pad1)",
+   "amps": 0.0228,
+   "min_volts": 1.1,
+   "estimate": false,
+   "note": "VDD_MIPI. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U4",
+   "net": "Net-(U4B-AVDD25)",
+   "amps": 0.0128,
+   "min_volts": 2.25,
+   "estimate": false,
+   "note": "AVDD25. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U4",
+   "net": "Net-(U4B-VDDC1)",
+   "amps": 0.0766,
+   "min_volts": 1.1,
+   "estimate": false,
+   "note": "VDDC1. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U4",
+   "net": "Net-(U4B-VDDIO1)",
+   "amps": 0.005,
+   "min_volts": 3.0,
+   "estimate": true,
+   "note": "VDDIO1. Guess: the datasheet table gives no clear value"
+  },
+  {
+   "part": "U4",
+   "net": "Net-(U4B-VDDIO2)",
+   "amps": 0.0009,
+   "min_volts": 3.0,
+   "estimate": false,
+   "note": "VDDIO2. Toshiba TC358743XBG datasheet rev 2.20, table 2.1 at 1080p 60 fps, limits in section 5.2"
+  },
+  {
+   "part": "U5",
+   "net": "+3V3",
+   "amps": 0.001,
+   "min_volts": null,
+   "estimate": true,
+   "note": "VCC. Guess: ESD protection chip, draws very little"
+  },
+  {
+   "part": "U6",
+   "net": "+3V3",
+   "amps": 0.001,
+   "min_volts": null,
+   "estimate": true,
+   "note": "Vref1. Maximum for the TI PCA9517, used in place of the NXP part"
+  },
+  {
+   "part": "U6",
+   "net": "+5V",
+   "amps": 0.005,
+   "min_volts": null,
+   "estimate": true,
+   "note": "Vref2. Maximum for the TI PCA9517, used in place of the NXP part"
+  },
+  {
+   "part": "Y1",
+   "net": "Net-(Y1-EN)",
+   "amps": 0.03,
+   "min_volts": null,
+   "estimate": false,
+   "note": "TXC 7C-27.000MBB-T, 30 mA maximum (DigiKey listing)"
+  },
+  {
+   "part": "Y2",
+   "net": "Net-(Y2-EN)",
+   "amps": 0.03,
+   "min_volts": null,
+   "estimate": false,
+   "note": "TXC 7C-27.000MBB-T, 30 mA maximum (DigiKey listing)"
+  }
+ ],
+ "copper_celsius": 40.0
+}

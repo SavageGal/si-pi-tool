@@ -4,6 +4,7 @@ from html import escape
 
 from .analysis import find_pairs, find_rails, ground_area
 from .model import arc_points
+from .power import BAND, FAR, KEPT, RIPPLE, STEP
 
 LENGTH_NOTE = ("Length is all the track on each net, including any branches. "
                "It leaves out the height of vias and stops at series parts.")
@@ -64,21 +65,72 @@ def _signal_table(results, limits):
               "-" if r.plane_status == "not checked" else str(len(r.breaks))] for r in routed])
 
 
+def _power_table(power):
+    def millivolts(value):
+        return "-" if value is None else f"{1000 * value:.1f}"
+
+    return ("Power checks",
+            "Voltage is at the worst pin, after the drop in copper and in beads or links, and less the rise of the "
+            "ground pins. It assumes that each source and regulator gives exactly its stated voltage. A star marks "
+            "a current that is an estimate.",
+            ["Part", "Net", "Result", "Current (mA)", "Supply (V)", "At the pin (V)", "Minimum (V)",
+             "Copper drop (mV)", "Bead and link drop (mV)", "Ground rise (mV)"],
+            [[r.part, r.net, r.status, "-" if r.amps is None else f"{1000 * r.amps:g}{'*' if r.estimate else ''}",
+              _dash(r.supply, 2), _dash(r.volts, 3), _dash(r.minimum, 3), millivolts(r.copper_drop),
+              millivolts(r.series_drop), millivolts(r.ground_rise)] for r in power])
+
+
+def _capacitor_table(power):
+    low, high = (f / 1e6 for f in BAND)
+    return ("Capacitors",
+            f"Impedance is the highest between {low:g} and {high:g} MHz from the capacitors on the net itself, with "
+            f"{100 * KEPT:.0f}% of their marked value and typical inductances, so read it as an estimate. The limit lets "
+            f"{100 * STEP:.0f}% of the current switch at once for a {100 * RIPPLE:g}% change in voltage. "
+            f"A capacitor must also be within {FAR:g} mm of every pin.",
+            ["Part", "Net", "Result", "Capacitors", "Farthest pin (mm)", "Impedance (ohm)", "Limit (ohm)"],
+            [[r.part, r.net, r.capacitor_status, ", ".join(r.capacitors) or "none", _dash(r.farthest_pin, 1),
+              _dash(r.impedance, 2), _dash(r.target, 2)] for r in power])
+
+
+def _power_problems(power):
+    for r in power:
+        where = f"{r.part} on {r.net}"
+        if r.drop_status == "fail":
+            yield where, (f"{r.drop_note[0].upper()}{r.drop_note[1:]}." if r.volts is None else
+                          f"The worst pin gets {r.volts:.3f} V. It needs at least {r.minimum:.3f} V.")
+        if r.capacitor_status == "fail":
+            if not r.capacitors:
+                yield where, "No capacitor joins this net to ground."
+            else:
+                if r.farthest_pin > FAR:
+                    yield where, f"The nearest capacitor to one pin is {r.farthest_pin:.1f} mm away. The limit is {FAR:g} mm."
+                if r.target is not None and r.impedance > r.target:
+                    yield where, (f"The capacitors reach {r.impedance:.2f} ohm. The limit for this current is "
+                                  f"{r.target:.2f} ohm.")
+
+
 def _dash(value, digits):
     return "-" if value is None else f"{value:.{digits}f}"
 
 
-def _tables(board, results, limits):
+def _tables(board, results, limits, power):
     """Yield (title, note, headings, rows) for each section."""
     yield _signal_table(results, limits)
+    if power:
+        yield _power_table(power)
+        yield _capacitor_table(power)
     place = "Positions are X, Y in millimetres, as KiCad shows them." if any(r.breaks for r in results) else ""
     yield ("Problems", place,
-           ["Signals", "Problem"], [list(p) for p in problems(results, limits)])
+           ["Where", "Problem"], [list(p) for p in [*problems(results, limits), *_power_problems(power)]])
     grouped = {}
-    for name, note in _notes(results):
+    power_notes = [(f"{r.part} on {r.net}", f"{kind}: {note}") for r in power
+                   for kind, note, status in (("voltage drop", r.drop_note, r.drop_status),
+                                              ("capacitors", r.capacitor_note, r.capacitor_status))
+                   if note and status != "fail"]
+    for name, note in [*_notes(results), *power_notes]:
         grouped.setdefault(note, []).append(name)
     if grouped:
-        yield "Notes", "", ["Signals", "Note"], [[", ".join(v), k[0].upper() + k[1:] + "."] for k, v in grouped.items()]
+        yield "Notes", "", ["Where", "Note"], [[", ".join(v), k[0].upper() + k[1:] + "."] for k, v in grouped.items()]
 
     yield ("Stackup", "", ["Layer", "Type", "Thickness (mm)", "Material", "Dielectric constant", "Loss tangent"], [
         [s.name, s.kind, _num(s.thickness, 3), s.material or "-",
@@ -129,10 +181,10 @@ def _warnings(board):
                "Fill them in KiCad (press B) and save, or they count as empty.")
 
 
-def text_report(board, results, limits):
+def text_report(board, results, limits, power=()):
     lines = [board.title, ", ".join(_facts(board))]
     lines += [f"Warning: {w}" for w in _warnings(board)]
-    for title, note, headings, rows in _tables(board, results, limits):
+    for title, note, headings, rows in _tables(board, results, limits, power):
         lines += ["", title.upper()]
         if not rows:
             lines.append("None found.")
@@ -195,11 +247,11 @@ b.fail,td.fail{color:var(--fail)}b.pass{color:var(--pass)}b.open{color:var(--ope
 """
 
 
-def html_report(board, source, results, limits):
+def html_report(board, source, results, limits, power=()):
     parts = [f"<h1>{escape(board.title)}</h1>", f"<p>{escape(source)}: {escape(', '.join(_facts(board)))}</p>"]
     parts += [f'<p class="warn">{escape(w)}</p>' for w in _warnings(board)]
     parts.append(_drawing(board, results))
-    for title, note, headings, rows in _tables(board, results, limits):
+    for title, note, headings, rows in _tables(board, results, limits, power):
         parts.append(f"<h2>{escape(title)}</h2>")
         if not rows:
             parts.append("<p>None found.</p>")

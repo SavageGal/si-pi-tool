@@ -57,6 +57,17 @@ class Pad:
     size: Tuple[float, float]
     layers: Tuple[str, ...]
     net: str
+    angle: float = 0.0  # degrees, anticlockwise
+    drill: float = 0.0  # 0 for surface pads
+    function: str = ""  # pin name from the schematic, such as "VOUT"
+
+
+@dataclass
+class Part:
+    reference: str
+    value: str
+    package: str
+    at: Point
 
 
 @dataclass
@@ -86,6 +97,7 @@ class Board:
     tracks: List[Track] = field(default_factory=list)
     vias: List[Via] = field(default_factory=list)
     pads: List[Pad] = field(default_factory=list)
+    parts: List[Part] = field(default_factory=list)
     fills: List[Fill] = field(default_factory=list)
     unfilled_zones: int = 0
     outline: List[List[Point]] = field(default_factory=list)

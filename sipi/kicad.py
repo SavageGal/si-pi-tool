@@ -5,7 +5,7 @@ import math
 import re
 from pathlib import Path
 
-from .model import Board, Fill, Pad, StackupLayer, Track, Via, arc_points
+from .model import Board, Fill, Pad, Part, StackupLayer, Track, Via, arc_points
 from .sexpr import ParseError, child, children, parse, value
 
 
@@ -59,7 +59,9 @@ def read_board(path):
                 net=net_of(node),
             ))
         elif kind in ("footprint", "module"):
-            board.pads += _pads(node, net_of, copper)
+            part = _part(node)
+            board.parts.append(part)
+            board.pads += _pads(node, part.reference, net_of, copper)
             board.outline += _outline(node, "fp_", _placement(node))
         elif kind == "zone" and child(node, "keepout") is None:
             fills = _fills(node, net_of(node))
@@ -138,12 +140,18 @@ def _placement(footprint):
     return lambda p: (x + p[0] * cos + p[1] * sin, y - p[0] * sin + p[1] * cos)
 
 
-def _pads(footprint, net_of, copper):
+def _part(footprint):
+    texts = {n[1].lower(): n[2] for n in children(footprint, "fp_text") + children(footprint, "property")}
+    return Part(
+        reference=texts.get("reference", ""),
+        value=texts.get("value", ""),
+        package=footprint[1].split(":")[-1],
+        at=_point(footprint, "at"),
+    )
+
+
+def _pads(footprint, reference, net_of, copper):
     place = _placement(footprint)
-    reference = ""
-    for node in children(footprint, "fp_text") + children(footprint, "property"):
-        if node[1].lower() == "reference":
-            reference = node[2]
     pads = []
     for node in children(footprint, "pad"):
         listed = (child(node, "layers") or ["layers"])[1:]
@@ -153,7 +161,9 @@ def _pads(footprint, net_of, copper):
         )
         if not layers:
             continue
-        size = child(node, "size")
+        size, at = child(node, "size"), child(node, "at")
+        # A slot is written (drill oval width height).
+        drill = [float(d) for d in (child(node, "drill") or [])[1:] if isinstance(d, str) and d != "oval"]
         pads.append(Pad(
             footprint=reference,
             number=node[1],
@@ -161,6 +171,9 @@ def _pads(footprint, net_of, copper):
             size=(float(size[1]), float(size[2])),
             layers=layers,
             net=net_of(node),
+            angle=float(at[3]) if len(at) > 3 else 0.0,
+            drill=min(drill, default=0.0),
+            function=value(node, "pinfunction", ""),
         ))
     return pads
 
