@@ -41,7 +41,7 @@ def main(program, folder, altium=None):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     data = tempfile.mkdtemp()
-    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}", LOCALAPPDATA=data)
+    env = dict(os.environ, SIPI_DEBUG_PORT=str(PORT), LOCALAPPDATA=data)
     began = time.monotonic()
     app = subprocess.Popen([program, *([altium] if altium else [])], env=env)
     try:
@@ -72,6 +72,10 @@ def main(program, folder, altium=None):
             saved = next(Path(data).glob("sipi/sample-*/*.power.json")).read_text(encoding="utf-8")
             assert '"amps": 20' in saved
             print("changed a current, checked again and saved")
+    except Exception:
+        ImageGrab.grab().save(folder / "failed.png")
+        print("the program", "is still running" if app.poll() is None else f"stopped with {app.returncode}")
+        raise
     finally:
         app.poll() is None and subprocess.run(["taskkill", "/T", "/F", "/PID", str(app.pid)], capture_output=True)
 

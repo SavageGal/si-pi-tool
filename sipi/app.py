@@ -282,6 +282,9 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     api = Api(first_board=Path(argv[0]).resolve() if argv else None)
     page = Path(__file__).with_name("app.html").read_text(encoding="utf-8")
+    port = os.environ.get("SIPI_DEBUG_PORT")  # lets packaging/smoke_test.py drive the window
+    if port:
+        webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)
     api._window = webview.create_window("sipi", html=page, js_api=api, width=1320, height=860, min_size=(860, 560))
     webview.start(localization={"global.quitConfirmation": "Your chip currents are not saved. Close anyway?"})
     return 0

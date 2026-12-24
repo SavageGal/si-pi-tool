@@ -12,6 +12,17 @@ env:
   PYTHONUTF8: "1"  # the tests read the command line's output as UTF-8
 
 jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install ".[test]"
+      - run: python -m pytest -q
+
   build:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -20,8 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install ".[app,test]" pyinstaller pillow playwright
-      - run: python -m pytest -q
+      - run: pip install ".[app]" pyinstaller pillow playwright
       - name: Build the program
         run: >
           python -m PyInstaller packaging/sipi_app.py --name sipi --onefile --windowed --paths .
