@@ -3,7 +3,7 @@
 KiCad's command line converts the board, and this module puts back what the
 conversion leaves out: internal planes, dielectric constants of layers without
 a material name, the solder mask, the declared differential pairs and Altium's
-coordinates.
+coordinates. It also reads the net classes and the length rules for pairs.
 """
 
 import os
@@ -20,6 +20,7 @@ from pathlib import Path
 import olefile
 
 from .kicad import BoardError, read_board
+from .signal import target_impedance
 
 MIL = 0.0254
 OLDEST_KICAD = 10  # the first version whose command line imports boards
@@ -55,6 +56,9 @@ def read_altium(path, kicad_cli=None):
             for r in _records(file, "DifferentialPairs6")
             if r.get("NAME") and r.get("POSITIVENETNAME") and r.get("NEGATIVENETNAME")
         ]
+        classes = _records(file, "Classes6")
+        restore_net_classes(board, classes)
+        read_length_rules(board, _records(file, "Rules6", "<HI"), classes)
         board.origin = _origin(board, settings, _records(file, "Components6"))
     if board.origin:
         board.program = "Altium"
@@ -117,15 +121,16 @@ def _run(command):
         raise BoardError(f"KiCad took longer than {TIMEOUT // 60} minutes") from error
 
 
-def _records(file, section):
-    """The text records of a section, each as a dictionary."""
+def _records(file, section, header="<I"):
+    """The text records of a section, each as a dictionary. The header ends with the record's size."""
     if not file.exists(f"{section}/Data"):
         return []
     data, records, at = file.openstream(f"{section}/Data").read(), [], 0
-    while at + 4 <= len(data):
-        size, = struct.unpack_from("<I", data, at)
-        records.append(fields(data[at + 4:at + 4 + size].decode("cp1252", "replace")))
-        at += 4 + size
+    start = struct.calcsize(header)
+    while at + start <= len(data):
+        *_, size = struct.unpack_from(header, data, at)
+        records.append(fields(data[at + start:at + start + size].decode("cp1252", "replace")))
+        at += start + size
     return records
 
 
@@ -191,6 +196,73 @@ def restore_stackup(board, settings):
             layer = board.stackup[i]
             board.stackup[i] = replace(layer, thickness=thickness or layer.thickness,
                                        epsilon_r=constant or layer.epsilon_r)
+
+
+def _members(classes, kind, pairs):
+    """Nets of each class of the kind, "0" for nets and "6" for pairs, by class name."""
+    found = {}
+    for record in classes:
+        if record.get("KIND") == kind and record.get("NAME") and record.get("SUPERCLASS") != "TRUE":
+            names = [v for k, v in record.items() if re.fullmatch(r"M\d+", k)]
+            found[record["NAME"]] = names if kind == "0" else [n for name in names for n in pairs.get(name, ())]
+    return found
+
+
+def restore_net_classes(board, classes):
+    """Give each net its class. One that names an impedance wins, because a net can have several."""
+    pairs = {name: nets for name, *nets in board.pairs}
+    groups = [*_members(classes, "6", pairs).items(), *_members(classes, "0", pairs).items()]
+    for name, nets in sorted(groups, key=lambda g: target_impedance(g[0]) is None):
+        for net in nets:
+            board.net_classes.setdefault(net, name)
+
+
+def read_length_rules(board, rules, classes):
+    """The mismatch that the board's own rules allow within each pair.
+
+    As in Altium, the enabled rule with the lowest priority number that covers
+    a net decides.
+    """
+    pairs = {name: nets for name, *nets in board.pairs}
+    rules = [r for r in rules if r.get("RULEKIND") == "MatchedLengths" and r.get("ENABLED") == "TRUE"
+             and r.get("CHECKNETSINDIFFPAIR") == "TRUE"]
+    unread = []
+    for rule in sorted(rules, key=lambda r: int(r.get("PRIORITY") or 0)):
+        limit = _length(rule.get("TOLERANCE"))
+        nets = _scope(rule.get("SCOPE1EXPRESSION", ""), pairs, classes)
+        if limit is None or nets is None or rule.get("SCOPE2EXPRESSION", "All") != "All":
+            unread.append(rule.get("NAME", "unnamed"))
+            continue
+        for net in nets:
+            board.length_limits.setdefault(net, round(limit, 4))
+    if unread:
+        board.warnings.append(f"These Altium length rules could not be read, so check their pairs in Altium: {', '.join(unread)}.")
+
+
+def _scope(expression, pairs, classes):
+    """The nets of pairs that a rule's scope covers, or None if it uses anything more than is known here."""
+    everything = {n for nets in pairs.values() for n in nets}
+    groups = {
+        "innet": {n: [n] for n in everything},
+        "innetclass": _members(classes, "0", pairs),
+        "indifferentialpair": pairs,
+        "indifferentialpairclass": _members(classes, "6", pairs),
+    }
+    covered = set()
+    for part in re.split(r"\s+or\s+|\|\|", expression, flags=re.I):
+        part = part.strip()
+        while part.startswith("(") and part.endswith(")"):
+            part = part[1:-1].strip()
+        if part.lower() in ("all", "inanydifferentialpair"):
+            return everything
+        match = re.fullmatch(r"(\w+)\s*\(\s*'([^']*)'\s*\)", part)
+        if not match or match[1].lower() not in groups:
+            return None
+        pattern = re.compile(re.escape(match[2]).replace(r"\*", ".*").replace(r"\?", "."), re.I)
+        for name, nets in groups[match[1].lower()].items():
+            if pattern.fullmatch(name):
+                covered |= set(nets)
+    return covered & everything
 
 
 def _origin(board, settings, components):

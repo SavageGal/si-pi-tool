@@ -24,12 +24,13 @@ def problems(results, limits):
     for r in results:
         if r.impedance_status == "fail":
             shape = f"{r.width:g} mm wide" + (f", {r.gap:g} mm apart" if r.gap else "")
-            text = (f"Typical impedance is {r.impedance:.0f} ohm. The target is {r.target:g} ohm, "
-                    f"plus or minus {limits.tolerance:g}%. The track there is {shape}.")
+            text = (f"Typical impedance is {r.impedance:.0f} ohm. The target is {r.target_text} ohm"
+                    f"{f', typical for {r.interface}' if r.interface else ''}, plus or minus {limits.tolerance:g}%. The track there is {shape}.")
             found.setdefault(text, []).append(r.name)
         if r.skew_status == "fail":
-            found.setdefault(f"The two sides differ by {r.mismatch:.2f} mm, or {r.skew:.1f} ps. "
-                             f"The limit is {limits.skew:g} ps.", []).append(r.name)
+            time = "" if r.skew is None else f", or {r.skew:.1f} ps"
+            limit = f"{limits.skew:g} ps" if r.length_limit is None else f"{r.length_limit:g} mm, from the board's own rules"
+            found.setdefault(f"The two sides differ by {r.mismatch:.2f} mm{time}. The limit is {limit}.", []).append(r.name)
         for b in r.breaks:
             found.setdefault(f"{b.text[0].upper()}{b.text[1:]}.", []).append(r.name)
     return [(", ".join(names), text) for text, names in found.items()]
@@ -40,6 +41,11 @@ def _notes(results):
         for note in (r.impedance_note and f"impedance: {r.impedance_note}", r.skew_note and f"length: {r.skew_note}"):
             if note:
                 yield r.name, note
+        if r.interface and r.routed:
+            yield r.name, (f"no target is given, so {r.target_text} ohm is assumed, which is typical for {r.interface}. "
+                           "Give the real target if your design uses another")
+        if r.length_limit is not None and r.routed:
+            yield r.name, f"the board's own rules allow a length mismatch of {r.length_limit:g} mm"
         planes = [f"{net} for {length:.1f} mm" for net, length in r.power_reference.items() if length >= 1]
         if planes:
             yield r.name, (f"return current uses {', '.join(planes)}, "
@@ -53,14 +59,16 @@ def _signal_table(results, limits):
     routed = [r for r in results if r.routed]
     note = (f"Impedance passes within {limits.tolerance:g}% of the target. It is the middle value "
             "along the track, and the range leaves out the extreme 5% at each end. "
-            f"Lengths pass within {limits.skew:g} ps. Planes pass if no more than {limits.plane_gap:g} mm "
+            f"Lengths pass within {limits.skew:g} ps, or within the board's own rule where it has one. Planes pass if no more than {limits.plane_gap:g} mm "
             "of track lacks one and no split is crossed.")
+    if any(r.interface for r in routed):
+        note += " A star marks a target that is assumed from the signal's name."
     if len(routed) < len(results):
         note += f" {len(results) - len(routed)} without track on every net are left out."
     return ("Signal checks", note,
             ["Signal", "Result", "Target (ohm)", "Impedance (ohm)", "Range (ohm)", "Length in tolerance",
              "Mismatch (ps)", "Plane breaks"],
-            [[r.name, r.status, "-" if r.target is None else f"{r.target:g}", _dash(r.impedance, 0),
+            [[r.name, r.status, r.target_text + ("*" if r.interface else ""), _dash(r.impedance, 0),
               "-" if r.low is None else f"{r.low:.0f} to {r.high:.0f}", share(r), _dash(r.skew, 2),
               "-" if r.plane_status == "not checked" else str(len(r.breaks))] for r in routed])
 
@@ -174,6 +182,7 @@ def _facts(board):
 
 
 def _warnings(board):
+    yield from board.warnings
     if not board.stackup:
         yield "This board has no stackup, so impedance cannot be calculated from it."
     if board.unfilled_zones:

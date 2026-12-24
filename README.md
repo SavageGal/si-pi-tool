@@ -17,7 +17,9 @@ Set `KICAD_CLI` to KiCad 10's `kicad-cli` if the Altium test is skipped.
 This needs [KiCad 10](https://www.kicad.org/download/) or newer installed, because its command line converts the board.
 Altium itself is not needed. If KiCad is not found, give its program with `--kicad-cli`. Your file is not changed.
 
-- Net classes and impedance targets do not come across, so give each target with `--impedance SIGNAL=OHMS`.
+- Net classes and the length rules for differential pairs are read from the Altium file. Rules with conditions that
+  sipi cannot read are named in the report. A target impedance in the rules is not read, so give it with
+  `--impedance SIGNAL=OHMS`.
   `*` matches anything, and the option can be repeated. It also works for KiCad boards.
 - Positions in the report are Altium's own, in millimetres.
 - Internal planes are filled by KiCad with its own clearances, so their openings can differ slightly from Altium's.
@@ -54,6 +56,14 @@ They cover differential pairs, and single nets whose net class names an impedanc
 | Impedance | the middle value along the track is within 10% of the target from the net class name, such as `100ohm`, or from `--impedance` | `--tolerance` |
 | Length mismatch | the two sides of a pair arrive within 2 ps | `--max-skew` |
 | Return plane | no more than 0.5 mm of track lacks a plane on the next layer, and no split is crossed | `--max-plane-gap` |
+
+Where a pair has no target, its name can tell the interface, and sipi then assumes the usual value: 90 ohm for USB,
+85 to 100 ohm for PCI Express, and 100 ohm for HDMI, DisplayPort, SATA, MIPI, LVDS and Ethernet. The report marks these
+with a star. Memory is left out, because its impedance depends on the memory controller. `--no-typical-targets` turns
+this off.
+
+An Altium board's own length rules replace the general mismatch limit for the pairs they cover, unless you give
+`--ignore-board-rules`.
 
 The defaults are general starting points. Use the limits of your interface or manufacturer where you have them.
 The command returns 0 when nothing fails, 1 when a check fails and 2 when the board cannot be read.

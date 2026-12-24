@@ -19,6 +19,7 @@ from scipy.spatial import cKDTree
 from .analysis import find_pairs, is_ground
 from .fieldsolver import CrossSection, solve
 from .geometry import CopperAreas, chords, crossings
+from .interfaces import interface_of
 
 PROFILE_STEP = 0.25  # mm between impedance samples
 PLANE_STEP = 0.05  # mm between plane samples
@@ -35,6 +36,8 @@ class Limits:
     tolerance: float = 10.0  # percent either side of the target impedance
     skew: float = 2.0  # picoseconds between the two sides of a pair
     plane_gap: float = 0.5  # millimetres of track without a plane
+    typical_targets: bool = True  # assume the usual impedance where no target is given
+    board_rules: bool = True  # let the board's own length rules replace skew
 
 
 @dataclass
@@ -59,6 +62,8 @@ class SignalResult:
     nets: List[str]
     net_class: str
     target: Optional[float]
+    target_high: Optional[float] = None  # when any target from one to the other is usual
+    interface: str = ""  # what an assumed target is typical for
     routed: bool = True
     impedance: Optional[float] = None  # length-weighted median
     low: Optional[float] = None
@@ -70,11 +75,18 @@ class SignalResult:
     mismatch: Optional[float] = None  # mm
     skew: Optional[float] = None  # ps
     skew_note: str = ""
+    length_limit: Optional[float] = None  # mm, when the board has its own rule
     breaks: List[PlaneBreak] = field(default_factory=list)
     power_reference: Dict[str, float] = field(default_factory=dict)  # net: mm
     impedance_status: str = "not checked"
     skew_status: str = "not checked"
     plane_status: str = "not checked"
+
+    @property
+    def target_text(self):
+        if self.target is None:
+            return "-"
+        return f"{self.target:g}" + (f" to {self.target_high:g}" if self.target_high else "")
 
     @property
     def status(self):
@@ -90,6 +102,7 @@ def check_signals(board, limits=Limits(), targets=()):
     """Check every pair and controlled net.
 
     targets are (pattern, ohms) for signals or nets, and win over net classes.
+    A pair with neither gets the typical value of its interface, if its name tells.
     """
     checker = _Checker(board, limits)
     results = []
@@ -105,7 +118,8 @@ def check_signals(board, limits=Limits(), targets=()):
     for pair in pairs:
         nets = [pair.positive.net, pair.negative.net]
         target = given(pair.name, *nets) or target_impedance(pair.net_class)
-        results.append(checker.check(pair.name, nets, pair.net_class, target, pair))
+        interface = None if target or not limits.typical_targets else interface_of(pair.name, *nets)
+        results.append(checker.check(pair.name, nets, pair.net_class, target, pair, interface))
     for net in board.nets:
         net_class = board.net_classes.get(net, "")
         if net in paired:
@@ -137,8 +151,11 @@ class _Checker:
         self.pad_count = Counter(p.net for p in board.pads)
         self.stack = _Stack(board)
 
-    def check(self, name, nets, net_class, target, pair):
+    def check(self, name, nets, net_class, target, pair, interface=None):
         result = SignalResult(name, nets, net_class, target)
+        if interface:
+            result.target, result.interface = interface.low, interface.name
+            result.target_high = interface.high if interface.high > interface.low else None
         if not all(any(self.tracks[n, c] for c in self.board.copper_layers) for n in nets):
             result.routed = False
             return result
@@ -147,7 +164,15 @@ class _Checker:
             result.mismatch = pair.mismatch
             if delay:
                 result.skew = pair.mismatch * delay
-                if result.skew <= self.limits.skew:
+            if self.limits.board_rules:
+                given = [self.board.length_limits[n] for n in nets if n in self.board.length_limits]
+                result.length_limit = min(given, default=None)
+            if delay or result.length_limit is not None:
+                if result.length_limit is not None:
+                    matched = pair.mismatch <= result.length_limit
+                else:
+                    matched = result.skew <= self.limits.skew
+                if matched:
                     result.skew_status = "pass"
                 elif any(self.pad_count[n] > 2 for n in nets):
                     # The extra track may be a branch to a third pad.
@@ -190,10 +215,11 @@ class _Checker:
         typical = shapes[order[middle]]
         result.width, result.gap = typical.width, typical.gap
         if result.target:
-            allowed = result.target * self.limits.tolerance / 100
-            inside = np.abs(z - result.target) <= allowed
+            share = self.limits.tolerance / 100
+            least, most = result.target * (1 - share), (result.target_high or result.target) * (1 + share)
+            inside = (z >= least) & (z <= most)
             result.within = float(w[inside].sum() / (w.sum() + unreferenced))
-            result.impedance_status = "pass" if abs(result.impedance - result.target) <= allowed else "fail"
+            result.impedance_status = "pass" if least <= result.impedance <= most else "fail"
         else:
             result.impedance_note = "no target was given"
         return float(np.average(delays, weights=lengths))

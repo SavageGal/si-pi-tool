@@ -24,7 +24,8 @@ from .analysis import find_pairs  # noqa: E402
 from .kicad import BoardError  # noqa: E402
 from .power import PowerFileError, check_power, read_setup, template  # noqa: E402
 from .report import html_report  # noqa: E402
-from .signal import Limits, check_signals  # noqa: E402
+from .interfaces import interface_of  # noqa: E402
+from .signal import Limits, check_signals, target_impedance  # noqa: E402
 
 KICAD_PAGE = "https://www.kicad.org/download/"
 BOARD_TYPES = {".kicad_pcb": "KiCad", ".pcbdoc": "Altium"}
@@ -74,6 +75,17 @@ def missing_values(rows):
         if parts:
             found.append(f"the {word} of {', '.join(parts)}")
     return found
+
+
+def assumed_targets(board):
+    """Interfaces recognised by name where the board gives no target, with their signals."""
+    found = {}
+    for pair in find_pairs(board):
+        interface = interface_of(pair.name, pair.positive.net, pair.negative.net)
+        if interface and pair.positive.length and pair.negative.length and not target_impedance(pair.net_class):
+            found.setdefault(interface, []).append(pair.name)
+    return [{"name": i.name, "ohms": f"{i.low:g}" + (f" to {i.high:g}" if i.high > i.low else ""), "signals": names}
+            for i, names in found.items()]
 
 
 def _guarded(method):
@@ -145,7 +157,8 @@ class Api:
         return {"path": str(path), "file": path.name, "title": board.title, "rows": rows, "extra": extra,
                 "values": {p.reference: p.value for p in board.parts}, "powerNote": note,
                 "targets": self._stored("targets.json", {}).get(str(path), []),
-                "signals": sorted({p.name for p in find_pairs(board)}),
+                "signals": sorted({p.name for p in find_pairs(board)}), "assumed": assumed_targets(board),
+                "rules": sorted(set(board.length_limits.values())),
                 "powerFile": self._power_file(path).name, "saved": self._power_file(path).exists()}
 
     @_guarded
@@ -153,7 +166,7 @@ class Api:
         """Run every check and return the report page."""
         targets = [(name.strip(), float(ohms)) for name, ohms in targets]
         self._store_targets(targets)
-        limits = Limits(**{k: float(v) for k, v in limits.items()})
+        limits = Limits(**{k: v if isinstance(v, bool) else float(v) for k, v in limits.items()})
         if not self._signals or self._signals[0] != (limits, targets):
             self._signals = (limits, targets), check_signals(self._board, limits, targets)
         results, power, note = self._signals[1], [], None

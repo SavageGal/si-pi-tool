@@ -34,6 +34,10 @@ def main(argv=None):
                         help="allowed mismatch within a pair, in picoseconds (default %(default)g)")
     parser.add_argument("--max-plane-gap", type=float, default=Limits.plane_gap, metavar="MM",
                         help="allowed track length without a plane (default %(default)g)")
+    parser.add_argument("--no-typical-targets", action="store_true",
+                        help="do not assume a target from names such as USB or HDMI")
+    parser.add_argument("--ignore-board-rules", action="store_true",
+                        help="use --max-skew even where an Altium board has its own length rule")
     parser.add_argument("--power", type=Path, metavar="FILE",
                         help="power file (default: the board's name with .power.json, if it exists)")
     parser.add_argument("--power-template", type=Path, metavar="FILE",
@@ -43,7 +47,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure") and not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding="utf-8")  # Windows would use its own encoding for files and pipes
-    limits = Limits(args.tolerance, args.max_skew, args.max_plane_gap)
+    limits = Limits(args.tolerance, args.max_skew, args.max_plane_gap,
+                    not args.no_typical_targets, not args.ignore_board_rules)
     try:
         board = open_board(args.board, args.kicad_cli)
         if args.power_template:

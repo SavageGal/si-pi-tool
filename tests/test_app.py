@@ -102,3 +102,15 @@ def test_target_impedance_is_used_and_remembered(api, board):
     api.check(opened["rows"], opened["extra"], LIMITS, [[pair, 63.0]])
     assert [r.target for r in api._signals[1] if r.name == pair] == [63.0]
     assert api.open_board(str(board))["targets"] == [[pair, 63.0]]
+
+
+def test_assumed_targets_are_shown_and_can_be_switched_off(api, board):
+    opened = api.open_board(str(board))
+    assert opened["rules"] == []
+    assert [(a["name"], a["ohms"]) for a in opened["assumed"]] == []  # its tracked pairs all have a net class target
+    board.with_suffix(".kicad_pro").unlink()
+    opened = api.open_board(str(board))
+    assert {a["name"]: a["ohms"] for a in opened["assumed"]} == {"HDMI": "100", "MIPI": "100"}
+    opened["rows"]["loads"] = []
+    api.check(opened["rows"], opened["extra"], dict(LIMITS, typical_targets=False))
+    assert not any(r.target for r in api._signals[1])

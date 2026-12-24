@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from sipi.altium import _length, _origin, fields, find_kicad_cli, layer_stack, open_board, restore_stackup
+from sipi.altium import read_length_rules, restore_net_classes
 from sipi.analysis import find_pairs
 from sipi.cli import main
 from sipi.kicad import BoardError
@@ -74,6 +75,46 @@ def test_declared_pairs_need_no_special_names():
     assert result.target == 90
 
 
+def paired():
+    return Board("", ["F.Cu"], nets=["A_P", "A_N", "B_P", "B_N", "CLK"], pairs=[("A", "A_P", "A_N"), ("B", "B_P", "B_N")])
+
+
+CLASSES = [{"KIND": "0", "NAME": "Fast", "M0": "A_P", "M1": "A_N", "M2": "CLK"}, {"KIND": "0", "NAME": "50ohm", "M0": "CLK"},
+           {"KIND": "6", "NAME": "Links", "M0": "B"}, {"KIND": "0", "NAME": "All Nets", "SUPERCLASS": "TRUE"}]
+
+
+def test_net_classes_come_from_the_altium_file():
+    board = paired()
+    restore_net_classes(board, CLASSES)
+    assert board.net_classes == {"A_P": "Fast", "A_N": "Fast", "CLK": "50ohm", "B_P": "Links", "B_N": "Links"}
+
+
+def rule(scope, tolerance, priority, **more):
+    return {"RULEKIND": "MatchedLengths", "ENABLED": "TRUE", "CHECKNETSINDIFFPAIR": "TRUE", "NAME": f"rule {priority}",
+            "SCOPE1EXPRESSION": scope, "SCOPE2EXPRESSION": "All", "TOLERANCE": tolerance, "PRIORITY": str(priority), **more}
+
+
+def test_first_length_rule_that_covers_a_net_decides():
+    board = paired()
+    read_length_rules(board, [rule("All", "1mm", 9), rule("InNet('A_P') Or (InNet('A_N'))", "10mil", 2),
+                              rule("InDifferentialPairClass('Links')", "0.2mm", 1, ENABLED="FALSE")], CLASSES)
+    assert board.length_limits == {"A_P": 0.254, "A_N": 0.254, "B_P": 1.0, "B_N": 1.0} and not board.warnings
+
+
+def test_length_rules_by_class_pair_and_wildcard():
+    for scope in ("InDifferentialPairClass('links')", "InDifferentialPair('B')", "InNet('B*')"):
+        board = paired()
+        read_length_rules(board, [rule(scope, "0.2mm", 1)], CLASSES)
+        assert board.length_limits == {"B_P": 0.2, "B_N": 0.2}
+
+
+def test_a_length_rule_that_cannot_be_read_is_named():
+    board = paired()
+    read_length_rules(board, [rule("InNet('A_P') And OnLayer('Top')", "0.2mm", 1), rule("All", "5ps", 2)], CLASSES)
+    assert not board.length_limits
+    assert "rule 1, rule 2" in board.warnings[0]
+
+
 def test_unreadable_files_are_explained(tmp_path, capsys):
     text = tmp_path / "board.PcbDoc"
     text.write_text("not a board")
@@ -107,3 +148,6 @@ def test_real_board():
     assert lengths["PER0_P"] == pytest.approx(51.517, abs=0.001)
     assert all(s.epsilon_r for s in board.stackup if s.kind == "dielectric")
     assert board.program == "Altium"
+    # 60 rules in the file, each allowing 25 mil on one net
+    assert set(board.length_limits.values()) == {0.635} and len(board.length_limits) == 60 and not board.warnings
+    assert board.net_classes["DDR3_D0"] == "DDR3_D[0..15]"

@@ -2,7 +2,7 @@ name: Windows app
 
 on:
   push:
-    branches: [main, windows-app]
+    branches: [main, windows-app, less-setup]
   pull_request:
 
 permissions:

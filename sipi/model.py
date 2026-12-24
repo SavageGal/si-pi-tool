@@ -103,6 +103,8 @@ class Board:
     outline: List[List[Point]] = field(default_factory=list)
     net_classes: Dict[str, str] = field(default_factory=dict)
     pairs: List[Tuple[str, str, str]] = field(default_factory=list)  # declared: name, positive net, negative net
+    length_limits: Dict[str, float] = field(default_factory=dict)  # net: mm its pair may differ by, from the board's rules
+    warnings: List[str] = field(default_factory=list)  # what a reader could not bring across
     program: str = "KiCad"  # whose coordinates the reports use
     origin: Optional[Point] = None  # set when that program's y axis points up from here
 
