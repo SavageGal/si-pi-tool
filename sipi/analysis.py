@@ -67,8 +67,13 @@ def net_copper(board):
 
 
 def find_pairs(board):
+    """The pairs the board declares, then any others with paired names."""
     copper = net_copper(board)
     pairs, taken = [], set()
+    for name, positive, negative in board.pairs:
+        if positive in copper and negative in copper and not {positive, negative} & taken:
+            taken |= {positive, negative}
+            pairs.append(Pair(name, copper[positive], copper[negative], board.net_classes.get(positive, "")))
     for positive_end, negative_end in _PAIR_ENDS:
         for net in board.nets:
             # KiCad names unlabelled nets "Net-(U1-TX_P)".

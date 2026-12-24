@@ -8,6 +8,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -42,10 +43,11 @@ class PlaneBreak:
     layer: str
     length: float
     nets: List[str]  # reference nets on either side of the break
+    shown: Tuple[float, float]  # the same place as the user's program gives it
 
     @property
     def text(self):
-        where = f"{self.layer} at ({self.at[0]:.2f}, {self.at[1]:.2f})"
+        where = f"{self.layer} at ({self.shown[0]:.2f}, {self.shown[1]:.2f})"
         if len(self.nets) > 1:
             return f"{where}: crosses a split between {' and '.join(self.nets)}"
         return f"{where}: no plane next to the track for {self.length:.2f} mm"
@@ -84,20 +86,33 @@ class SignalResult:
         return found.pop() if len(found) == 1 else "part checked"
 
 
-def check_signals(board, limits=Limits()):
+def check_signals(board, limits=Limits(), targets=()):
+    """Check every pair and controlled net.
+
+    targets are (pattern, ohms) for signals or nets, and win over net classes.
+    """
     checker = _Checker(board, limits)
     results = []
+
+    def given(*names):
+        return next((ohms for pattern, ohms in targets if any(fnmatchcase(n, pattern) for n in names)), None)
+
     pairs = find_pairs(board)
     paired = {n.net for p in pairs for n in (p.positive, p.negative)}
     # A class with pairs in it names their differential impedance, which says
     # nothing about the slow single nets that often share the class.
     pair_classes = {p.net_class for p in pairs}
     for pair in pairs:
-        results.append(checker.check(pair.name, [pair.positive.net, pair.negative.net], pair.net_class, pair))
+        nets = [pair.positive.net, pair.negative.net]
+        target = given(pair.name, *nets) or target_impedance(pair.net_class)
+        results.append(checker.check(pair.name, nets, pair.net_class, target, pair))
     for net in board.nets:
         net_class = board.net_classes.get(net, "")
-        if net not in paired and net_class not in pair_classes and target_impedance(net_class):
-            results.append(checker.check(net, [net], net_class, None))
+        if net in paired:
+            continue
+        target = given(net) or (None if net_class in pair_classes else target_impedance(net_class))
+        if target:
+            results.append(checker.check(net, [net], net_class, target, None))
     return results
 
 
@@ -122,8 +137,8 @@ class _Checker:
         self.pad_count = Counter(p.net for p in board.pads)
         self.stack = _Stack(board)
 
-    def check(self, name, nets, net_class, pair):
-        result = SignalResult(name, nets, net_class, target_impedance(net_class))
+    def check(self, name, nets, net_class, target, pair):
+        result = SignalResult(name, nets, net_class, target)
         if not all(any(self.tracks[n, c] for c in self.board.copper_layers) for n in nets):
             result.routed = False
             return result
@@ -180,7 +195,7 @@ class _Checker:
             result.within = float(w[inside].sum() / (w.sum() + unreferenced))
             result.impedance_status = "pass" if abs(result.impedance - result.target) <= allowed else "fail"
         else:
-            result.impedance_note = "no target in the net class"
+            result.impedance_note = "no target. Give one with --impedance"
         return float(np.average(delays, weights=lengths))
 
     def _sections(self, nets):
@@ -293,9 +308,9 @@ class _Checker:
                     for hits in tree.query_ball_point(points[members], CLUSTER):
                         around |= set(reference[present[hits]])
                 if len(around) > 1 or length >= self.limits.plane_gap:
-                    middle = points[members].mean(axis=0)
+                    middle = tuple(float(v) for v in points[members].mean(axis=0))
                     result.breaks.append(PlaneBreak(
-                        (float(middle[0]), float(middle[1])), layer, float(length), sorted(around)))
+                        middle, layer, float(length), sorted(around), self.board.shown(middle)))
 
 
 class _Stack:

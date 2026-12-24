@@ -55,7 +55,7 @@ def test_two_tracks_in_parallel():
 def test_copper_strip():
     # Pads as wide as the strip make the current flow straight.
     b = board(fills=[rect(0, 0, 20, 4)], pads=[pad("A", 0.5, 2, (1, 4)), pad("B", 19.5, 2, (1, 4))])
-    assert resistance(b) == pytest.approx(COPPER * 18 / (4 * T), rel=0.01)
+    assert resistance(b) == pytest.approx(COPPER * 18 / (4 * T), rel=0.035)
 
 
 def test_rotated_pad_covers_the_same_copper():

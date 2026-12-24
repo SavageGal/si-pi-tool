@@ -1,12 +1,13 @@
 """Direct current through a net's copper.
 
-Copper areas become a grid of square cells, tracks become chains of resistors,
-and vias join the layers. Pads and vias hold one voltage over their whole face.
+Copper areas become square cells, small beside edges and contacts and larger
+in open copper. Tracks become chains of resistors, and vias join the layers. Pads and vias hold one voltage over their whole face.
 """
 
 import math
 
 import numpy as np
+from scipy.ndimage import minimum_filter
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import LinearOperator, cg, spsolve
@@ -16,8 +17,10 @@ from .geometry import CopperAreas, chords
 COPPER = 1.724e-5  # ohm mm at 20 C
 TEMPERATURE_COEFFICIENT = 0.00393
 DEFAULT_THICKNESS = 0.035  # mm, when the stackup does not say
-MAX_CELLS = 60_000  # per net; four times as many moved results by about 3%
-FINEST, COARSEST = 0.05, 0.5  # mm, cell size
+CELL = 0.05  # mm, the smallest cells; the narrow copper between vias needs them
+MAX_RASTER = 4_000_000  # smallest cells per layer of a net, before merging
+LEVELS = 5  # how often four cells may merge into one
+MARGIN = 1  # open blocks needed around a merged one; more is slower, and gains up to 3%
 TRACK_STEP = 0.2  # mm
 
 
@@ -50,8 +53,6 @@ class Network:
         pads = [p for p in board.pads if p.net == net]
         vias = [v for v in board.vias if v.net == net]
         fills = [f for f in board.fills if f.net == net]
-        area = sum(f.area for f in fills)
-        cell = min(max(math.sqrt(area / MAX_CELLS), FINEST), COARSEST)
         for pad, node in zip(pads, self._nodes(len(pads))):
             self.pad_node[id(pad)] = node
 
@@ -64,8 +65,8 @@ class Network:
                 self.add_resistor(nodes[a], nodes[b], self.rho * abs(self.heights[a] - self.heights[b]) / wall)
 
         for layer in board.copper_layers:
-            grid = _Grid(self, [f for f in fills if f.layer == layer], cell, self._sheet(layer))
-            self._layer(layer, grid, [t for t in board.tracks if t.net == net and t.layer == layer],
+            self._layer(layer, [f for f in fills if f.layer == layer],
+                        [t for t in board.tracks if t.net == net and t.layer == layer],
                         [p for p in pads if layer in p.layers],
                         [(at, radius, n[layer]) for (at, radius, _, _), n in zip(barrels, barrel_nodes) if layer in n])
 
@@ -80,8 +81,13 @@ class Network:
                 return s.thickness / self.rho
         return DEFAULT_THICKNESS / self.rho
 
-    def _layer(self, layer, grid, tracks, pads, barrels):
+    def _layer(self, layer, fills, tracks, pads, barrels):
         pieces = chords(tracks)
+        contacts = [(*p.at, max(p.size) / 2 * math.sqrt(2)) for p in pads] + [(*at, radius) for at, radius, _ in barrels]
+        for x0, y0, x1, y1, width in pieces:
+            count = max(2, math.ceil(math.hypot(x1 - x0, y1 - y0) / TRACK_STEP) + 1)
+            contacts += [(x, y, width / 2) for x, y in zip(np.linspace(x0, x1, count), np.linspace(y0, y1, count))]
+        grid = _Grid(self, fills, self._sheet(layer), contacts)
         ends = pieces[:, :4].reshape(-1, 2)
         spots = np.concatenate([ends, np.array([p.at for p in pads] + [b[0] for b in barrels]).reshape(-1, 2)])
         nodes = np.concatenate([self._nodes(len(ends)), [self.pad_node[id(p)] for p in pads],
@@ -171,23 +177,48 @@ def _solve(matrix, right):
 class _Grid:
     """The filled cells of one net on one layer."""
 
-    def __init__(self, network, fills, cell, sheet):
-        self.network, self.cell = network, cell
+    def __init__(self, network, fills, sheet, contacts):
+        self.network, self.cell = network, CELL
         self.node = np.empty((0, 0), dtype=int)
         if not fills:
             return
         points = np.concatenate([np.asarray(f.points) for f in fills])
         self.origin = points.min(axis=0)
-        nx, ny = np.maximum(np.ceil((points.max(axis=0) - self.origin) / cell).astype(int), 1)
+        width, height = points.max(axis=0) - self.origin
+        self.cell = cell = max(CELL, math.sqrt(width * height / MAX_RASTER))
+        block = 2 ** LEVELS
+        nx, ny = (max(math.ceil(side / cell / block), 1) * block for side in (width, height))
         x = self.origin[0] + (np.arange(nx) + 0.5) * cell
         y = self.origin[1] + (np.arange(ny) + 0.5) * cell
         centres = np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
         filled = (CopperAreas(fills).covering(centres) >= 0).reshape(ny, nx)
+        level = self._levels(filled, contacts)
+        # Every cell of a merged block is known by the block's first cell.
+        rows, columns = np.nonzero(filled)
+        size = 1 << level[rows, columns]
+        first = rows // size * size * nx + columns // size * size
+        blocks, number = np.unique(first, return_inverse=True)
         self.node = np.full((ny, nx), -1)
-        self.node[filled] = network._nodes(filled.sum())
-        for a, b in ((self.node[:, :-1], self.node[:, 1:]), (self.node[:-1], self.node[1:])):
-            both = (a >= 0) & (b >= 0)
-            network.resistors.append((a[both], b[both], np.full(both.sum(), sheet)))
+        self.node[rows, columns] = network._nodes(len(blocks))[number]
+        side = 2.0 ** level
+        for near, far in ((np.s_[:, :-1], np.s_[:, 1:]), (np.s_[:-1], np.s_[1:])):
+            a, b = self.node[near], self.node[far]
+            both = (a >= 0) & (b >= 0) & (a != b)
+            # Copper one small cell wide, between the middles of the two blocks.
+            network.resistors.append((a[both], b[both], sheet * 2 / (side[near] + side[far])[both]))
+
+    def _levels(self, filled, contacts):
+        """How often each cell merges: only well inside open copper."""
+        clear = filled.copy()
+        for x, y, radius in contacts:
+            (x0, x1), (y0, y1) = self._index([(x - radius, y - radius), (x + radius, y + radius)])
+            clear[max(y0 - 1, 0):max(y1 + 2, 0), max(x0 - 1, 0):max(x1 + 2, 0)] = False
+        level = np.zeros(filled.shape, dtype=np.int64)
+        for n in range(1, LEVELS + 1):
+            clear = clear.reshape(clear.shape[0] // 2, 2, clear.shape[1] // 2, 2).all(axis=(1, 3))
+            merged = minimum_filter(clear, 2 * MARGIN + 1, mode="constant", cval=False)
+            level[np.repeat(np.repeat(merged, 2 ** n, axis=0), 2 ** n, axis=1)] = n
+        return level
 
     def _index(self, points):
         return np.floor((np.asarray(points) - self.origin) / self.cell).astype(int).T

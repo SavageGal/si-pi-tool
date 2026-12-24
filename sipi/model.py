@@ -102,6 +102,15 @@ class Board:
     unfilled_zones: int = 0
     outline: List[List[Point]] = field(default_factory=list)
     net_classes: Dict[str, str] = field(default_factory=dict)
+    pairs: List[Tuple[str, str, str]] = field(default_factory=list)  # declared: name, positive net, negative net
+    program: str = "KiCad"  # whose coordinates the reports use
+    origin: Optional[Point] = None  # set when that program's y axis points up from here
+
+    def shown(self, point):
+        """The point's coordinates in the program the board came from."""
+        if self.origin is None:
+            return point
+        return point[0] - self.origin[0], self.origin[1] - point[1]
 
     @property
     def bounds(self):

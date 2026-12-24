@@ -40,10 +40,10 @@ def _notes(results):
         for note in (r.impedance_note and f"impedance: {r.impedance_note}", r.skew_note and f"length: {r.skew_note}"):
             if note:
                 yield r.name, note
-        for net, length in r.power_reference.items():
-            if length >= 1:
-                yield r.name, (f"return current uses {net} for {length:.1f} mm, "
-                               "so it needs capacitors from there to ground nearby")
+        planes = [f"{net} for {length:.1f} mm" for net, length in r.power_reference.items() if length >= 1]
+        if planes:
+            yield r.name, (f"return current uses {', '.join(planes)}, "
+                           "so it needs capacitors from there to ground nearby")
 
 
 def _signal_table(results, limits):
@@ -51,7 +51,7 @@ def _signal_table(results, limits):
         return "-" if r.within is None else f"{100 * r.within:.0f}%"
 
     routed = [r for r in results if r.routed]
-    note = (f"Impedance passes within {limits.tolerance:g}% of the target in the net class. It is the middle value "
+    note = (f"Impedance passes within {limits.tolerance:g}% of the target. It is the middle value "
             "along the track, and the range leaves out the extreme 5% at each end. "
             f"Lengths pass within {limits.skew:g} ps. Planes pass if no more than {limits.plane_gap:g} mm "
             "of track lacks one and no split is crossed.")
@@ -119,7 +119,7 @@ def _tables(board, results, limits, power):
     if power:
         yield _power_table(power)
         yield _capacitor_table(power)
-    place = "Positions are X, Y in millimetres, as KiCad shows them." if any(r.breaks for r in results) else ""
+    place = f"Positions are X, Y in millimetres, as {board.program} shows them." if any(r.breaks for r in results) else ""
     yield ("Problems", place,
            ["Where", "Problem"], [list(p) for p in [*problems(results, limits), *_power_problems(power)]])
     grouped = {}
