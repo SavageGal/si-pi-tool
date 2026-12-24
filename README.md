@@ -9,6 +9,19 @@ checks its fast signals and power rails. Altium boards are not covered yet.
 It needs Python 3.9 or newer. Keep the `.kicad_pro` file beside the board, because the target
 impedance comes from its net classes. To run the tests: `pip install pytest`, then `python -m pytest`.
 
+## Desktop app
+
+    pip install ".[app]"
+    python -m sipi.app
+
+Open a board, fill in the chip currents on the left and press **Check board**. **Save values** writes them to the
+power file described below, beside the board, so the app and the command line share it. Target impedances typed into
+the app are remembered on your computer only. Altium boards need KiCad 10 or newer installed.
+
+To build one Windows program that needs no Python, see `.github/workflows/windows-app.yml`. Every push runs it and
+keeps the result, `sipi.exe`, with the run under GitHub's Actions tab. The program is not signed, so Windows may warn
+about it the first time.
+
 ## Signal checks
 
 They cover differential pairs, and single nets whose net class names an impedance.

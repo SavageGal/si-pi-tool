@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHONUTF8: "1"  # the tests read the command line's output as UTF-8
+
 jobs:
   build:
     runs-on: windows-latest
