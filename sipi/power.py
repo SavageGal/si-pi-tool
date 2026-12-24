@@ -26,8 +26,8 @@ ESR = 0.01  # ohm
 # Typical inductance of the capacitor itself, in nH, by imperial package size.
 ESL = {"0201": 0.3, "0402": 0.45, "0603": 0.6, "0805": 0.75, "1206": 1.0, "1210": 1.0}
 TRACK_NH = 0.6  # nH per mm between a capacitor and the pin
-_PASSIVE = re.compile(r"(?:R|C|L|FB|D|TP|J|P|X|H|SP|SW|N|F|JP|MH|FID)\d")
-_SERIES = re.compile(r"(?:R|L|FB|F|JP)\d")
+_PASSIVE = re.compile(r"(?:R|C|L|FB|D|TP|J|P|X|H|SP|SW|N|F|JP|SJ|MH|FID)\d")
+_SERIES = re.compile(r"(?:R|L|FB|F|JP|SJ)\d")
 _PREFIX = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "": 1.0, "r": 1.0, "k": 1e3, "M": 1e6}
 
 
