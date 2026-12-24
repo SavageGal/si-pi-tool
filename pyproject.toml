@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sipi"
+version = "0.2.0"
+description = "Signal and power integrity checks for circuit boards"
+requires-python = ">=3.9"
+dependencies = ["numpy", "scipy"]
+
+[project.scripts]
+sipi = "sipi.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["sipi"]
