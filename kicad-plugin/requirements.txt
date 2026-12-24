@@ -1,2 +1,2 @@
 kicad-python>=0.9,<1
-sipi @ https://github.com/SavageGal/si-pi-tool/archive/refs/heads/main.zip
+sipi @ https://github.com/SavageGal/si-pi-tool/archive/refs/heads/share-and-factories.zip
