@@ -69,13 +69,13 @@ def _power_table(power):
     def millivolts(value):
         return "-" if value is None else f"{1000 * value:.1f}"
 
-    return ("Power checks",
+    return ("Voltage drop",
             "Voltage is at the worst pin, after the drop in copper and in beads or links, and less the rise of the "
             "ground pins. It assumes that each source and regulator gives exactly its stated voltage. A star marks "
             "a current that is an estimate.",
             ["Part", "Net", "Result", "Current (mA)", "Supply (V)", "At the pin (V)", "Minimum (V)",
              "Copper drop (mV)", "Bead and link drop (mV)", "Ground rise (mV)"],
-            [[r.part, r.net, r.status, "-" if r.amps is None else f"{1000 * r.amps:g}{'*' if r.estimate else ''}",
+            [[r.part, r.net, r.drop_status, "-" if r.amps is None else f"{1000 * r.amps:g}{'*' if r.estimate else ''}",
               _dash(r.supply, 2), _dash(r.volts, 3), _dash(r.minimum, 3), millivolts(r.copper_drop),
               millivolts(r.series_drop), millivolts(r.ground_rise)] for r in power])
 
