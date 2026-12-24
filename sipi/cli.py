@@ -41,6 +41,8 @@ def main(argv=None):
     parser.add_argument("--kicad-cli", metavar="FILE",
                         help="KiCad's kicad-cli program, which converts Altium boards (default: look for it)")
     args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure") and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")  # Windows would use its own encoding for files and pipes
     limits = Limits(args.tolerance, args.max_skew, args.max_plane_gap)
     try:
         board = open_board(args.board, args.kicad_cli)
@@ -58,6 +60,8 @@ def main(argv=None):
         print(f"sipi: {error}", file=sys.stderr)
         return 2
     print(text_report(board, results, limits, power))
+    if any(r.routed and r.target is None for r in results):
+        print("\nSome signals have no target impedance. Give one with --impedance, such as --impedance 'USB*=90'.")
     if not power:
         print("\nPower was not checked. Use --power-template to make the file it needs.")
     if args.html:

@@ -10,7 +10,7 @@ import numpy as np
 from scipy.ndimage import minimum_filter
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from scipy.sparse.linalg import LinearOperator, cg, spsolve
+from scipy.sparse.linalg import splu
 
 from .geometry import CopperAreas, chords
 
@@ -20,7 +20,7 @@ DEFAULT_THICKNESS = 0.035  # mm, when the stackup does not say
 CELL = 0.05  # mm, the smallest cells; the narrow copper between vias needs them
 MAX_RASTER = 4_000_000  # smallest cells per layer of a net, before merging
 LEVELS = 5  # how often four cells may merge into one
-MARGIN = 1  # open blocks needed around a merged one; more is slower, and gains up to 3%
+MARGIN = 3  # open blocks needed around a merged one; with 1, results move by about 2%
 TRACK_STEP = 0.2  # mm
 
 
@@ -163,15 +163,9 @@ class Network:
 
 
 def _solve(matrix, right):
-    if len(right) < 5000:
-        return np.atleast_1d(spsolve(matrix.tocsc(), right))
-    # Large grids: conjugate gradients need far less memory and time.
-    scale = 1 / matrix.diagonal()
-    answer, failed = cg(matrix, right, rtol=1e-9, maxiter=50_000,
-                        M=LinearOperator(matrix.shape, lambda x: scale * x, dtype=float))
-    if failed:
-        raise RuntimeError("the voltage drop calculation did not settle")
-    return answer
+    # This ordering suits symmetric grids; the default one is many times slower here.
+    return splu(matrix.tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0,
+                options={"SymmetricMode": True}).solve(right)
 
 
 class _Grid:

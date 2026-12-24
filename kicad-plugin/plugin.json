@@ -1,0 +1,19 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "com.github.savagegal.sipi",
+  "name": "sipi",
+  "description": "Signal and power integrity checks",
+  "runtime": { "type": "python", "min_version": "3.9" },
+  "actions": [
+    {
+      "identifier": "check-board",
+      "name": "Check signals and power",
+      "description": "Check the open board and show the report in the web browser",
+      "show-button": true,
+      "scopes": ["pcb"],
+      "entrypoint": "check_board.py",
+      "icons-light": ["icon-light-24.png", "icon-light-48.png"],
+      "icons-dark": ["icon-dark-24.png", "icon-dark-48.png"]
+    }
+  ]
+}

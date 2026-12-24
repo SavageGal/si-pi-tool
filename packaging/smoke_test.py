@@ -43,7 +43,7 @@ def main(program, folder, altium=None):
     data = tempfile.mkdtemp()
     env = dict(os.environ, SIPI_DEBUG_PORT=str(PORT), LOCALAPPDATA=data)
     began = time.monotonic()
-    app = subprocess.Popen([program, *([altium] if altium else [])], env=env)
+    app = subprocess.Popen([program, *([str(Path(altium).resolve())] if altium else [])], env=env)
     try:
         with sync_playwright() as p:
             page = attach(p)

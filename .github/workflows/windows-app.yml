@@ -8,9 +8,6 @@ on:
 permissions:
   contents: read
 
-env:
-  PYTHONUTF8: "1"  # the tests read the command line's output as UTF-8
-
 jobs:
   test:
     runs-on: windows-latest
@@ -21,7 +18,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install ".[test]"
-      - run: python -m pytest -q
+      - run: python -m pytest -q tests
 
   build:
     runs-on: windows-latest
@@ -63,14 +60,38 @@ jobs:
           name: sipi-windows
       - run: pip install pillow playwright
       - run: choco install kicad --yes --no-progress
-      - name: Open an Altium board
-        shell: bash
-        run: |
-          # "dione" by jsloan256, CC BY 4.0, https://github.com/jsloan256/dione
-          curl -fsSLo dione.PcbDoc https://raw.githubusercontent.com/jsloan256/dione/e3af3de05ecd5528f787c2142de16199e00a0b46/003-00006.PcbDoc
-          python packaging/smoke_test.py dist/sipi.exe altium-screenshots "$PWD/dione.PcbDoc"
+      - run: pip install ".[test]"
+      - name: Read an Altium board with KiCad
+        run: python -m pytest -q tests/test_altium.py -rs
+      - name: Open it in the app
+        run: python packaging/smoke_test.py dist/sipi.exe altium-screenshots examples/titan/003-00004.PcbDoc
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: altium-screenshots
           path: altium-screenshots
+
+  # Leaves the program on a draft release, which only the repository's owners see until they publish it.
+  draft:
+    needs: [test, build, altium]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          releases=repos/$GITHUB_REPOSITORY/releases
+          if [ -n "$(gh api $releases --jq ".[] | select(.tag_name == \"$tag\" and (.draft | not)) | .id")" ]; then
+            echo "$tag is already published"; exit 0
+          fi
+          for id in $(gh api $releases --jq ".[] | select(.tag_name == \"$tag\" and .draft) | .id"); do
+            gh api -X DELETE $releases/$id
+          done
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "sipi ${tag#v}" \
+            --notes "Windows app: download sipi.exe and open it. It is not signed, so Windows may warn about it the first time. Altium boards need KiCad 10 or newer." \
+            sipi-windows/dist/sipi.exe sipi-windows/screenshots/*.png altium-screenshots/*.png
