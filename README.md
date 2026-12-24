@@ -25,6 +25,9 @@ Altium itself is not needed. If KiCad is not found, give its program with `--kic
 - Internal planes are filled by KiCad with its own clearances, so their openings can differ slightly from Altium's.
 - On the Titan example, track lengths and vias matched the values stored in the Altium file.
 
+New here, or on another computer? Start with [docs/new-computer.md](docs/new-computer.md). What is done and open is in
+[docs/status.md](docs/status.md).
+
 ## Button in KiCad
 
 `kicad-plugin` adds a button to KiCad 10's PCB Editor that checks the open board, saved or not, and shows the report
