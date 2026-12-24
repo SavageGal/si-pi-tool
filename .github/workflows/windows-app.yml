@@ -70,28 +70,3 @@ jobs:
         with:
           name: altium-screenshots
           path: altium-screenshots
-
-  # Leaves the program on a draft release, which only the repository's owners see until they publish it.
-  draft:
-    needs: [test, build, altium]
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
-          releases=repos/$GITHUB_REPOSITORY/releases
-          if [ -n "$(gh api $releases --jq ".[] | select(.tag_name == \"$tag\" and (.draft | not)) | .id")" ]; then
-            echo "$tag is already published"; exit 0
-          fi
-          for id in $(gh api $releases --jq ".[] | select(.tag_name == \"$tag\" and .draft) | .id"); do
-            gh api -X DELETE $releases/$id
-          done
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "sipi ${tag#v}" \
-            --notes "Windows app: download sipi.exe and open it. It is not signed, so Windows may warn about it the first time. Altium boards need KiCad 10 or newer." \
-            sipi-windows/dist/sipi.exe

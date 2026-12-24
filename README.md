@@ -42,7 +42,7 @@ power file described below, beside the board, so the app and the command line sh
 the app are remembered on your computer only. Altium boards need KiCad 10 or newer installed.
 
 To build one Windows program that needs no Python, see `.github/workflows/windows-app.yml`. Every push runs it and
-leaves the result, `sipi.exe`, on a draft release for the owner to publish. The program is not signed, so Windows may warn
+keeps the result, `sipi.exe`, with the run under GitHub's Actions tab. The program is not signed, so Windows may warn
 about it the first time.
 
 ## Signal checks
