@@ -171,3 +171,13 @@ def test_command_line_never_replaces_a_power_file(tmp_path, capsys):
     assert power.read_text(encoding="utf-8") == before
     main([str(pcb)])
     assert "Power was not checked" in capsys.readouterr().out
+
+
+def test_template_treats_solder_jumpers_as_links():
+    b = Board("", ["F.Cu"], nets=["3V3", "VDD_CORE", "GND"], pads=[
+        Pad(part, number, (0, 0), (1, 1), ("F.Cu",), net) for part, number, net in [
+            ("C1", "1", "3V3"), ("C1", "2", "GND"), ("C2", "1", "VDD_CORE"), ("C2", "2", "GND"),
+            ("SJ1", "1", "3V3"), ("SJ1", "2", "VDD_CORE"), ("U1", "1", "VDD_CORE")]])
+    data = json.loads(template(b))
+    assert [s["part"] for s in data["series"]] == ["SJ1"]
+    assert [l["part"] for l in data["loads"]] == ["U1"]
