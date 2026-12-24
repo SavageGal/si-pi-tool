@@ -49,7 +49,7 @@ def test_board_without_a_power_file_says_what_is_missing(api, board):
     board.with_suffix(".power.json").unlink()
     opened = api.open_board(str(board))
     assert not opened["saved"]
-    assert any(text.startswith("FB") for text in missing_values(opened["rows"]))
+    assert any("resistance of FB" in text for text in missing_values(opened["rows"]))
     done = api.check(opened["rows"], opened["extra"], LIMITS)
     assert "resistance" in done["note"] and "Signal checks" in done["report"]
     assert not board.with_suffix(".power.json").exists()  # checking must not write beside the board

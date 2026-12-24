@@ -67,9 +67,13 @@ def power_text(rows, extra):
 
 
 def missing_values(rows):
-    """Ticked rows that lack a value the power checks cannot do without."""
-    return [f"{r['part']} needs a {word}" for kind, (field, word) in NEEDED.items()
-            for r in rows[kind] if r["used"] and r.get(field) is None]
+    """Ticked rows that lack a value the power checks cannot do without, in words."""
+    found = []
+    for kind, (field, word) in NEEDED.items():
+        parts = sorted({r["part"] for r in rows[kind] if r["used"] and r.get(field) is None})
+        if parts:
+            found.append(f"the {word} of {', '.join(parts)}")
+    return found
 
 
 def _guarded(method):
@@ -157,7 +161,8 @@ class Api:
         if extra is None:
             note = "Power was not checked, because the power file has a mistake."
         elif gaps:
-            note = f"Power was not checked: {', '.join(gaps)}. Fill it in, or untick the row."
+            note = (f"Power is not checked yet. Fill in {' and '.join(gaps)}, marked in red on the left, "
+                    "or untick the ones that do not apply.")
         elif not any(r["used"] for r in rows["loads"]):
             note = "Power was not checked, because no chip is ticked."
         else:
@@ -285,7 +290,8 @@ def main(argv=None):
     port = os.environ.get("SIPI_DEBUG_PORT")  # lets packaging/smoke_test.py drive the window
     if port:
         webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)
-    api._window = webview.create_window("sipi", html=page, js_api=api, width=1320, height=860, min_size=(860, 560))
+    api._window = webview.create_window("sipi", html=page, js_api=api, width=1320, height=860, min_size=(860, 560),
+                                       maximized=True)
     webview.start(localization={"global.quitConfirmation": "Your chip currents are not saved. Close anyway?"})
     return 0
 

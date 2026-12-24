@@ -31,7 +31,7 @@ jobs:
       - run: pip install ".[app]" pyinstaller pillow playwright
       - name: Build the program
         run: >
-          python -m PyInstaller packaging/sipi_app.py --name sipi --onefile --windowed --paths .
+          python -m PyInstaller packaging/sipi_app.py --name sipi --icon packaging/sipi.ico --onefile --windowed --paths .
           --add-data "sipi/app.html;sipi"
           --add-data "examples/hdmi-mipi-bridge;examples/hdmi-mipi-bridge"
           --add-data "LICENSE;."
