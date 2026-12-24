@@ -16,12 +16,15 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from .analysis import find_pairs, is_ground
+from .analysis import find_pairs, is_ground, quiet_nets
+from .crosstalk import Noise, coupling, rounded, run_neighbours
 from .fieldsolver import CrossSection, solve
 from .geometry import CopperAreas, chords, crossings
 from .interfaces import interface_of
+from .vias import ViaProblem, check_vias
 
 PROFILE_STEP = 0.25  # mm between impedance samples
+CROSSTALK_STEP = 0.5  # mm between looks for a neighbour
 PLANE_STEP = 0.05  # mm between plane samples
 COUPLED = 1.0  # mm; tracks further apart are treated as separate
 BESIDE = 1.0  # mm; copper further away on the same layer is ignored
@@ -38,6 +41,19 @@ class Limits:
     plane_gap: float = 0.5  # millimetres of track without a plane
     typical_targets: bool = True  # assume the usual impedance where no target is given
     board_rules: bool = True  # let the board's own length rules replace skew
+    crosstalk: float = 5.0  # percent of the neighbour's voltage
+    data_rate: float = 5.0  # gigabits per second, the fastest signal on the board
+    return_via: float = 5.0  # millimetres from a signal's via to one for its return current
+
+    @property
+    def rise(self):
+        """Picoseconds that a step is taken to need, a third of one bit."""
+        return 1000 / self.data_rate / 3
+
+    @property
+    def stub(self):
+        """Millimetres of unused via allowed: 0.3 inch divided by the data rate."""
+        return 7.62 / self.data_rate
 
 
 @dataclass
@@ -78,9 +94,16 @@ class SignalResult:
     length_limit: Optional[float] = None  # mm, when the board has its own rule
     breaks: List[PlaneBreak] = field(default_factory=list)
     power_reference: Dict[str, float] = field(default_factory=dict)  # net: mm
+    crosstalk: Optional[float] = None  # percent of a neighbour's voltage, from the strongest two together
+    crosstalk_from: List[Tuple[str, float]] = field(default_factory=list)  # neighbour, mm alongside
+    layer_changes: int = 0
+    stub: Optional[float] = None  # mm, the longest unused via
+    via_problems: List[ViaProblem] = field(default_factory=list)
     impedance_status: str = "not checked"
     skew_status: str = "not checked"
     plane_status: str = "not checked"
+    crosstalk_status: str = "not checked"
+    via_status: str = "not checked"
 
     @property
     def target_text(self):
@@ -90,7 +113,7 @@ class SignalResult:
 
     @property
     def status(self):
-        found = {self.impedance_status, self.plane_status}
+        found = {self.impedance_status, self.plane_status, self.crosstalk_status, self.via_status}
         if len(self.nets) > 1:
             found.add(self.skew_status)
         if "fail" in found:
@@ -111,6 +134,9 @@ def check_signals(board, limits=Limits(), targets=()):
         return next((ohms for pattern, ohms in targets if any(fnmatchcase(n, pattern) for n in names)), None)
 
     pairs = find_pairs(board)
+    for p in pairs:
+        checker.partner[p.positive.net], checker.partner[p.negative.net] = p.negative.net, p.positive.net
+        checker.names[p.positive.net] = checker.names[p.negative.net] = p.name
     paired = {n.net for p in pairs for n in (p.positive, p.negative)}
     # A class with pairs in it names their differential impedance, which says
     # nothing about the slow single nets that often share the class.
@@ -150,6 +176,37 @@ class _Checker:
                 self.holes[p.net].append((*p.at, max(p.size) / 2))
         self.pad_count = Counter(p.net for p in board.pads)
         self.stack = _Stack(board)
+        self.partner, self.names = {}, {}  # by net: the other half of its pair, and the pair's name
+        self.vias = defaultdict(list)
+        self.joints = defaultdict(list)  # by net: places that join layers
+        for v in board.vias:
+            self.vias[v.net].append(v)
+            through = board.copper_layers
+            if v.layers:
+                span = sorted(through.index(c) for c in v.layers)
+                through = through[span[0]:span[-1] + 1]
+            self.joints[v.net].append((v.at, set(through)))
+        for p in board.pads:
+            if len(p.layers) > 1:
+                self.joints[p.net].append((p.at, set(board.copper_layers)))
+        parts = defaultdict(list)
+        for p in board.pads:
+            parts[p.footprint].append(p)
+        self.capacitors = defaultdict(list)  # by the two nets joined
+        for name, pads in parts.items():
+            nets = frozenset(p.net for p in pads)
+            if re.match(r"C\d", name) and len(nets) == 2:
+                self.capacitors[nets].append(tuple(np.mean([p.at for p in pads], axis=0)))
+        quiet = quiet_nets(board)
+        self.others = {}  # by layer: tracks that can disturb a signal, and their nets
+        for layer in board.copper_layers:
+            rows, nets = [], []
+            for (net, c), tracks in self.tracks.items():
+                if c == layer and net and net not in quiet:
+                    pieces = chords(tracks)
+                    rows.append(pieces)
+                    nets += [net] * len(pieces)
+            self.others[layer] = (np.concatenate(rows) if rows else np.empty((0, 5)), np.array(nets, dtype=object))
 
     def check(self, name, nets, net_class, target, pair, interface=None):
         result = SignalResult(name, nets, net_class, target)
@@ -182,6 +239,10 @@ class _Checker:
         if any(a.fills for a in self.areas.values()):
             self._plane(result, nets)
             result.plane_status = "fail" if result.breaks else "pass"
+            result.layer_changes, result.stub, result.via_problems = check_vias(self, nets)
+            result.via_status = "fail" if result.via_problems else "pass"
+        if delay:
+            self._crosstalk(result, nets, delay)
         return result
 
     def _impedance(self, result, nets):
@@ -242,14 +303,47 @@ class _Checker:
                 positions = (np.arange(count) + 0.5) * length / count
                 gaps = self._gaps(chord, positions, partner, beside)
                 for i in range(count):
-                    key = self.stack.section(layer, chord[4], *gaps[i], *(p[done + i] for p in planes))
+                    key = self.stack.section(layer, chord[4], *gaps[i][:4], *(p[done + i] for p in planes))
                     sections[key] += weights[done + i]
                 done += count
         return sections
 
+    def _crosstalk(self, result, nets, delay):
+        noise = Noise()
+        for layer in self.board.copper_layers:
+            own = chords(self.tracks[nets[0], layer])
+            if not len(own):
+                continue
+            partner = chords(self.tracks[nets[1], layer]) if len(nets) > 1 else np.empty((0, 5))
+            samples, weights, piece = _sample(own, CROSSTALK_STEP)
+            planes = self._planes(layer, samples)
+            for number, chord in enumerate(own):
+                mine = np.flatnonzero(piece == number)
+                length = math.dist(chord[:2], chord[2:4])
+                positions = (np.arange(len(mine)) + 0.5) * length / len(mine)
+                gaps = self._gaps(chord, positions, partner, self.areas[layer].edges)
+                beside = run_neighbours(chord, positions, [g[4:] for g in gaps], *self.others[layer], nets, self.partner,
+                                        [g[2] for g in gaps], [g[3] for g in gaps])
+                for i, sample in enumerate(mine):
+                    if not beside[i]:
+                        continue
+                    gap, second = gaps[i][:2]
+                    section = self.stack.section(layer, chord[4], gap, second, math.inf, math.inf,
+                                                 *(p[sample] for p in planes))
+                    if not section.plane_below and not section.plane_above:
+                        continue  # reported as a missing plane
+                    for net, distance, width, between, other in beside[i]:
+                        near, far = coupling(section, rounded(distance), round(width, 3), rounded(between),
+                                             None if other is None else round(float(other), 3))
+                        noise.add(self.names.get(net, net), weights[sample], near, far)
+        strongest = noise.worst(self.limits.rise, delay)[:2]
+        result.crosstalk = 100 * sum(share for share, _, _ in strongest)
+        result.crosstalk_from = [(name, length) for _, name, length in strongest]
+        result.crosstalk_status = "pass" if round(result.crosstalk, 1) <= self.limits.crosstalk else "fail"
+
     @staticmethod
     def _gaps(chord, positions, partner, beside):
-        """(gap to partner, partner width, copper left, copper right) at each position."""
+        """(gap to partner, partner width, copper left, copper right, own left, own right) at each position."""
         half = chord[4] / 2
         reach = 2 * COUPLED + BESIDE
         across, index = crossings(chord, positions, partner[:, :4], reach)
@@ -275,7 +369,7 @@ class _Checker:
             row = copper[i][~np.isnan(copper[i])]
             left = low - row[row < low].max(initial=-math.inf)
             right = row[row > high].min(initial=math.inf) - high
-            result.append((gap, width, left, right))
+            result.append((gap, width, left, right, low, high))
         return result
 
     def _planes(self, layer, points):

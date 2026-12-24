@@ -96,6 +96,9 @@ dialog form{display:flex;justify-content:flex-end;gap:8px}
     <label><span>Impedance error allowed (%)</span><input type="number" min="0" step="any" required data-limit="tolerance"></label>
     <label><span>Mismatch allowed within a pair (ps)</span><input type="number" min="0" step="any" required data-limit="skew"></label>
     <label><span>Track allowed without a plane (mm)</span><input type="number" min="0" step="any" required data-limit="plane_gap"></label>
+    <label><span>Fastest signal on the board (Gb/s)</span><input type="number" min="0.001" step="any" required data-limit="data_rate"></label>
+    <label><span>Crosstalk allowed (% of the neighbours' voltage)</span><input type="number" min="0" step="any" required data-limit="crosstalk"></label>
+    <label><span>Distance allowed to a via for the return current (mm)</span><input type="number" min="0" step="any" required data-limit="return_via"></label>
     <label><span>Assume typical targets from names such as USB</span><input type="checkbox" data-limit="typical_targets"></label>
     <label id="ownrules"><span></span><input type="checkbox" data-limit="board_rules"></label>
    </details>

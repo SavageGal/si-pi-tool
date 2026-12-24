@@ -8,6 +8,7 @@ from typing import List, Optional
 _GROUND = re.compile(r"(?:^|[/_\-])[ADP]?(?:GND|VSS)[AD]?(?:$|[_\-\d])", re.I)
 _VOLTAGE = re.compile(r"(?<![A-Z0-9])[+-]?(\d+)V(\d*)(?![A-Z0-9])|(?<![\dV])(\d+\.\d+)V", re.I)
 _SUPPLY = re.compile(r"(?:^|[/_\-+])(?:[ADP]?V(?:CC|DD|EE|IN|OUT|BUS|BAT|SYS)|VBAT|PWR|POWER)", re.I)
+_REFERENCE = re.compile(r"(?:^|[/_])VREF", re.I)
 _SWITCH_NODE = re.compile(r"_(?:SW|LX)\d*$", re.I)
 _PAIR_ENDS = (("_P", "_N"), ("+", "-"), ("DP", "DM"), ("P", "N"))
 
@@ -45,6 +46,13 @@ class Rail:
 
 def is_ground(net):
     return bool(_GROUND.search(net))
+
+
+def quiet_nets(board):
+    """Supplies, grounds and reference voltages, which carry no fast signal."""
+    return ({n for n in board.nets if is_ground(n) or _REFERENCE.search(n) or _SUPPLY.search(n)
+             or _VOLTAGE.fullmatch(n.rsplit("/", 1)[-1])}
+            | {r.net for r in find_rails(board)})
 
 
 def net_copper(board):

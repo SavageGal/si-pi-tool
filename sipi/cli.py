@@ -22,6 +22,13 @@ def _target(text):
     return pattern, value
 
 
+def _positive(text):
+    value = float(text)
+    if not value > 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not above 0")
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="sipi", description="Check the fast signals and the power rails on a circuit board.")
     parser.add_argument("board", type=Path, help="a KiCad .kicad_pcb file or an Altium .PcbDoc file")
@@ -34,6 +41,13 @@ def main(argv=None):
                         help="allowed mismatch within a pair, in picoseconds (default %(default)g)")
     parser.add_argument("--max-plane-gap", type=float, default=Limits.plane_gap, metavar="MM",
                         help="allowed track length without a plane (default %(default)g)")
+    parser.add_argument("--data-rate", type=_positive, default=Limits.data_rate, metavar="GBPS",
+                        help="fastest signal on the board, in gigabits per second; sets how fast neighbours switch "
+                             "and how much unused via is allowed (default %(default)g)")
+    parser.add_argument("--max-crosstalk", type=float, default=Limits.crosstalk, metavar="PERCENT",
+                        help="allowed crosstalk, as a share of the neighbours' voltage (default %(default)g)")
+    parser.add_argument("--max-return-via", type=float, default=Limits.return_via, metavar="MM",
+                        help="allowed distance from a signal's via to one for its return current (default %(default)g)")
     parser.add_argument("--no-typical-targets", action="store_true",
                         help="do not assume a target from names such as USB or HDMI")
     parser.add_argument("--ignore-board-rules", action="store_true",
@@ -48,7 +62,8 @@ def main(argv=None):
     if hasattr(sys.stdout, "reconfigure") and not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding="utf-8")  # Windows would use its own encoding for files and pipes
     limits = Limits(args.tolerance, args.max_skew, args.max_plane_gap,
-                    not args.no_typical_targets, not args.ignore_board_rules)
+                    not args.no_typical_targets, not args.ignore_board_rules,
+                    args.max_crosstalk, args.data_rate, args.max_return_via)
     try:
         board = open_board(args.board, args.kicad_cli)
         if args.power_template:

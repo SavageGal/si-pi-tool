@@ -33,6 +33,13 @@ def problems(results, limits):
             found.setdefault(f"The two sides differ by {r.mismatch:.2f} mm{time}. The limit is {limit}.", []).append(r.name)
         for b in r.breaks:
             found.setdefault(f"{b.text[0].upper()}{b.text[1:]}.", []).append(r.name)
+        if r.crosstalk_status == "fail":
+            beside = " and ".join(f"{name} ({length:.1f} mm alongside)" for name, length in r.crosstalk_from)
+            found.setdefault(f"Crosstalk can reach {r.crosstalk:.1f}% of the neighbours' voltage, from {beside}. The limit is "
+                             f"{limits.crosstalk:g}%. More space between them or a shorter run side by side lowers it.",
+                             []).append(r.name)
+        for v in r.via_problems:
+            found.setdefault(f"{v.text}.", []).append(r.name)
     return [(", ".join(names), text) for text, names in found.items()]
 
 
@@ -46,6 +53,8 @@ def _notes(results):
                            "Give the real target if your design uses another")
         if r.length_limit is not None and r.routed:
             yield r.name, f"the board's own rules allow a length mismatch of {r.length_limit:g} mm"
+        if r.layer_changes and r.stub is None:
+            yield r.name, "unused via length is not checked, because the stackup is not complete"
         planes = [f"{net} for {length:.1f} mm" for net, length in r.power_reference.items() if length >= 1]
         if planes:
             yield r.name, (f"return current uses {', '.join(planes)}, "
@@ -60,17 +69,22 @@ def _signal_table(results, limits):
     note = (f"Impedance passes within {limits.tolerance:g}% of the target. It is the middle value "
             "along the track, and the range leaves out the extreme 5% at each end. "
             f"Lengths pass within {limits.skew:g} ps, or within the board's own rule where it has one. Planes pass if no more than {limits.plane_gap:g} mm "
-            "of track lacks one and no split is crossed.")
+            "of track lacks one and no split is crossed. "
+            f"Crosstalk passes up to {limits.crosstalk:g}% of the neighbours' voltage, from the strongest two together, if "
+            f"they switch as fast as a {limits.data_rate:g} Gb/s signal. Vias that change layer pass if the return current "
+            f"has its own via or capacitor within {limits.return_via:g} mm and no more than {limits.stub:.2f} mm of via is unused.")
     if any(r.interface for r in routed):
         note += " A star marks a target that is assumed from the signal's name."
     if len(routed) < len(results):
         note += f" {len(results) - len(routed)} without track on every net are left out."
     return ("Signal checks", note,
             ["Signal", "Result", "Target (ohm)", "Impedance (ohm)", "Range (ohm)", "Length in tolerance",
-             "Mismatch (ps)", "Plane breaks"],
+             "Mismatch (ps)", "Plane breaks", "Crosstalk (%)", "Layer changes", "Via problems"],
             [[r.name, r.status, r.target_text + ("*" if r.interface else ""), _dash(r.impedance, 0),
               "-" if r.low is None else f"{r.low:.0f} to {r.high:.0f}", share(r), _dash(r.skew, 2),
-              "-" if r.plane_status == "not checked" else str(len(r.breaks))] for r in routed])
+              "-" if r.plane_status == "not checked" else str(len(r.breaks)), _dash(r.crosstalk, 1),
+              *(("-", "-") if r.via_status == "not checked" else (str(r.layer_changes), str(len(r.via_problems))))]
+             for r in routed])
 
 
 def _power_table(power):
@@ -127,7 +141,7 @@ def _tables(board, results, limits, power):
     if power:
         yield _power_table(power)
         yield _capacitor_table(power)
-    place = f"Positions are X, Y in millimetres, as {board.program} shows them." if any(r.breaks for r in results) else ""
+    place = f"Positions are X, Y in millimetres, as {board.program} shows them." if any(r.breaks or r.via_problems for r in results) else ""
     yield ("Problems", place,
            ["Where", "Problem"], [list(p) for p in [*problems(results, limits), *_power_problems(power)]])
     grouped = {}
@@ -230,7 +244,7 @@ def _drawing(board, results):
         else:
             plain.append(f'<path class="track" stroke-width="{t.width:g}" d="{line}"/>')
     marks = "".join(f'<circle class="mark" cx="{b.at[0]:.3f}" cy="{b.at[1]:.3f}" r="0.8">'
-                    f"<title>{escape(b.text)}</title></circle>" for r in results for b in r.breaks)
+                    f"<title>{escape(b.text)}</title></circle>" for r in results for b in [*r.breaks, *r.via_problems])
     outline = "".join(f'<path class="edge" d="{path(p)}"/>' for p in board.outline)
     x0, y0, x1, y1 = bounds
     return (f'<svg role="img" aria-label="Board tracks, with checked signals highlighted" '
@@ -238,7 +252,7 @@ def _drawing(board, results):
             f'{outline}{"".join(plain)}{"".join(bright)}{marks}</svg>'
             '<p>All copper layers, seen from the top. Checked signals: <b class="fail">red fails</b>, '
             '<b class="pass">blue passes</b>, <b class="open">purple could not be fully checked</b>. '
-            "Circles mark plane breaks. Hover over a track to see its net.</p>")
+            "Circles mark plane breaks and via problems. Hover over a track to see its net.</p>")
 
 
 _STYLE = """

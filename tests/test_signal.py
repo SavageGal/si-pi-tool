@@ -151,3 +151,35 @@ def test_single_net_with_its_own_class():
     results = {r.name: r for r in check_signals(b)}
     assert set(results) == {"D", "CLK"}
     assert results["CLK"].impedance == pytest.approx(50, rel=0.1)
+
+
+def neighbour(space, net="CLK", **more):
+    return board(SOLID, extra=[Track((0, -space - 0.12), (20, -space - 0.12), 0.12, "F.Cu", net)], **more)
+
+
+def test_crosstalk_grows_as_a_neighbour_comes_closer():
+    alone, far, near = check(board(SOLID)), check(neighbour(0.8)), check(neighbour(0.1))
+    assert alone.crosstalk == 0 and alone.crosstalk_status == "pass"
+    assert 0 < far.crosstalk < 1 < near.crosstalk
+    assert near.crosstalk_from[0] == ("CLK", pytest.approx(20))
+    assert near.crosstalk > check(neighbour(0.1), data_rate=1).crosstalk
+
+
+def test_crosstalk_over_the_limit_is_reported():
+    r = check(neighbour(0.1), crosstalk=1)
+    assert r.crosstalk_status == "fail"
+    assert any("CLK (20.0 mm alongside)" in text for _, text in problems([r], Limits(crosstalk=1)))
+
+
+def test_supplies_and_copper_in_between_cause_no_crosstalk():
+    b = neighbour(0.3, "+3V3")
+    b.nets.append("+3V3")
+    assert check(b).crosstalk == 0
+    guard = rect("F.Cu", "GND", -5, -0.26, 25, -0.16)
+    b = neighbour(0.3)
+    b.fills.append(guard)
+    assert check(b).crosstalk == 0
+
+
+def test_a_track_that_only_crosses_is_no_neighbour():
+    assert check(board(SOLID, extra=[Track((10, -1), (10, -0.3), 0.12, "F.Cu", "CLK")])).crosstalk == 0

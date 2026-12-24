@@ -56,6 +56,9 @@ They cover differential pairs, and single nets whose net class names an impedanc
 | Impedance | the middle value along the track is within 10% of the target from the net class name, such as `100ohm`, or from `--impedance` | `--tolerance` |
 | Length mismatch | the two sides of a pair arrive within 2 ps | `--max-skew` |
 | Return plane | no more than 0.5 mm of track lacks a plane on the next layer, and no split is crossed | `--max-plane-gap` |
+| Crosstalk | the two strongest neighbours together couple in no more than 5% of their voltage | `--max-crosstalk`, `--data-rate` |
+| Way back at a via | where a signal changes layer and its plane changes too, a via joins the two planes within 5 mm, or a capacitor if they are different nets | `--max-return-via` |
+| Unused via | no more than 7.62 mm divided by the data rate in Gb/s continues past the layers in use | `--data-rate` |
 
 Where a pair has no target, its name can tell the interface, and sipi then assumes the usual value: 90 ohm for USB,
 85 to 100 ohm for PCI Express, and 100 ohm for HDMI, DisplayPort, SATA, MIPI, LVDS and Ethernet. The report marks these
@@ -71,6 +74,17 @@ The command returns 0 when nothing fails, 1 when a check fails and 2 when the bo
 Impedance comes from a 2D field solver that uses the board's own stackup, solder mask, track spacing and nearby
 copper. On 492 published reference cross-sections (kisi's `validation/cst_xs`), it was within 1.3% of
 CST Studio Suite for 90% of them, with a median difference of 0.6%.
+
+Crosstalk covers tracks on the same layer, up to 1 mm away. It takes every neighbour that is not a supply to switch as
+fast as the fastest signal on the board (5 Gb/s unless you say otherwise, with a rise time of a third of a bit), and
+both ends of every track to be terminated. So a slow neighbour gives less than the report says, and a neighbour with a
+higher voltage than the signal does more harm than the percentage suggests. Tests compare the coupling with the exact
+result for thin tracks between two planes (within 5%), and the total with a simulation in time (within 12%).
+
+The 5 mm for the return via follows [TI's advice](https://www.ti.com/document-viewer/lit/html/SPRAAR7J/GUID-AD6D2D54-84AC-47F5-A2ED-87883A148A25)
+of 200 mil, where closer is better. The unused via limit is the cautious
+[rule of 0.3 inch divided by the data rate](https://www.signalintegrityjournal.com/articles/2962-fixing-the-problem-of-stubs).
+The 5% for crosstalk is a general starting point.
 
 ## Power checks
 
@@ -98,7 +112,7 @@ The currents in the sample's power file come from datasheets, and its guesses ar
 
 - Pairs and rails are recognised from net names (`_P`/`_N`, `+`/`-`, `3V3`, `VDD`, ...).
 - Lengths leave out via height and stop at series parts. Nets with branches may need measuring by hand.
-- Vias, connectors, losses and crosstalk are not modelled, and dielectric constants are taken as fixed.
+- Connectors, losses, the impedance of vias and crosstalk between layers are not modelled, and dielectric constants are taken as fixed.
 - Solder mask is assumed to have a dielectric constant of 3.3 when the board does not give one.
 - Voltages assume that regulators give exactly their stated output. Heat is not checked.
 - In a KiCad board, copper areas must be filled before saving.
