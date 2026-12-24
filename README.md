@@ -28,11 +28,27 @@ Altium itself is not needed. If KiCad is not found, give its program with `--kic
 ## Button in KiCad
 
 `kicad-plugin` adds a button to KiCad 10's PCB Editor that checks the open board, saved or not, and shows the report
-in your browser.
+in your browser. It also puts every open problem in KiCad's list of design rule violations (Inspect > Design Rules
+Checker), where a click takes you to the place. The next run replaces them, and KiCad's own Run DRC clears them.
 
 1. Copy the `kicad-plugin` folder into `Documents/KiCad/10.0/plugins` (on Linux, `~/.local/share/kicad/10.0/plugins`).
 2. In KiCad, open Preferences > Preferences > Plugins and tick Enable KiCad API.
 3. Restart the PCB Editor. The button appears once KiCad has downloaded the Python packages, which takes a minute or two.
+
+## Buttons in Altium
+
+`altium-script` checks the open board from Altium Designer and marks the problems on it. **It has not been tried in
+Altium yet**, so try it on a copy of a board first. It needs `sipi.exe` (see below) and KiCad 10.
+
+1. In Altium, open `altium-script/sipi.PrjScr` with File > Open.
+2. Open your board, then run CheckBoard with File > Run Script. The first time, it asks where `sipi.exe` is. sipi opens
+   and checks the saved board.
+3. Back in Altium, run ShowProblems. Every problem gets a circle and a label on an empty mechanical layer, which is then
+   named "sipi". ClearProblems takes them away again. Leave that layer out of the files you send to the factory.
+
+To get real buttons, right-click a toolbar in Altium, choose Customize, and drag the three scripts onto it.
+
+A problem of a whole signal, such as its impedance, is marked in the middle of the signal's longest track.
 
 ## Desktop app
 

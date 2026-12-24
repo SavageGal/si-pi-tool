@@ -29,6 +29,7 @@ class Problem:
     size: float  # how bad it is, only comparable within the same check
     amount: str  # the size in words
     texts: List[str]
+    at: List[Tuple[float, float]] = field(default_factory=list)  # where each text applies, if it has a place
 
 
 @dataclass
@@ -46,7 +47,7 @@ def find_problems(results, limits, power=()):
     """Every failed check, one entry for each signal or part."""
     return [p for r in results for p in _signal_problems(r, limits)] + [p for r in power for p in _power_problems(r)] + [
         Problem(c.net, "Copper current", c.worst.amps / c.worst.allowed, f"{c.worst.amps:.2f} A in the busiest {c.worst.kind}",
-                [f"{spot.text}." for spot in c.over]) for c in getattr(power, "currents", ()) if c.current_status == "fail"]
+                [f"{spot.text}." for spot in c.over], [spot.at for spot in c.over]) for c in getattr(power, "currents", ()) if c.current_status == "fail"]
 
 
 def _signal_problems(r, limits):
@@ -65,14 +66,15 @@ def _signal_problems(r, limits):
     if r.breaks:
         length = sum(b.length for b in r.breaks)
         yield Problem(r.name, "Return plane", length, f"{_places(len(r.breaks))}, {length:.2f} mm",
-                      [f"{b.text[0].upper()}{b.text[1:]}." for b in r.breaks])
+                      [f"{b.text[0].upper()}{b.text[1:]}." for b in r.breaks], [b.at for b in r.breaks])
     if r.crosstalk_status == "fail":
         beside = " and ".join(f"{name} ({length:.1f} mm alongside)" for name, length in r.crosstalk_from)
         yield Problem(r.name, "Crosstalk", r.crosstalk, f"{r.crosstalk:.1f}%", [
             f"Crosstalk can reach {r.crosstalk:.1f}% of the neighbours' voltage, from {beside}. The limit is "
             f"{limits.crosstalk:g}%. {_more_space(r)}"])
     if r.via_problems:
-        yield Problem(r.name, "Vias", len(r.via_problems), _places(len(r.via_problems)), [f"{v.text}." for v in r.via_problems])
+        yield Problem(r.name, "Vias", len(r.via_problems), _places(len(r.via_problems)), [f"{v.text}." for v in r.via_problems],
+                      [v.at for v in r.via_problems])
 
 
 def _power_problems(r):

@@ -1,9 +1,10 @@
-"""The desktop app: python -m sipi.app [board]
+"""The desktop app: python -m sipi.app [board] [--marks FILE]
 
 The window shows app.html. The page calls the methods of Api, and each one
 returns plain data, with "error" set when something needs the user's attention.
 """
 
+import argparse
 import functools
 import json
 import os
@@ -22,6 +23,7 @@ from . import __version__  # noqa: E402
 from .altium import OLDEST_KICAD, find_kicad_cli, open_board  # noqa: E402
 from .analysis import find_pairs  # noqa: E402
 from .kicad import BoardError  # noqa: E402
+from .marks import write_marks  # noqa: E402
 from .power import PowerFileError, check_power, read_setup, template  # noqa: E402
 from .report import html_report  # noqa: E402
 from .review import AcceptedFileError, accept, accepted_file, check_older, compare, find_problems, read_accepted, review  # noqa: E402
@@ -106,11 +108,12 @@ def _guarded(method):
 
 
 class Api:
-    def __init__(self, first_board=None, data=None, examples=None):
+    def __init__(self, first_board=None, data=None, examples=None, marks=None):
         # pywebview offers every public attribute to the page, so state is private.
         self._window = None
         self._lock = threading.RLock()
         self._first = first_board
+        self._marks = marks  # a file the Altium script reads to mark the problems on the board
         self._data = data or _data_folder()
         self._examples = examples or _examples_folder()
         self._board = self._path = self._report = self._signals = None
@@ -233,10 +236,18 @@ class Api:
         if self._older:
             self._compare(reviewed, checked, limits, targets, rows, extra)
         self._report = html_report(self._board, self._path.name, results, limits, power, reviewed)
+        marked = None
+        if self._marks and self._board.program == "Altium":
+            try:
+                # Altium's scripts read files in the encoding of the Windows language.
+                marked = write_marks(self._marks, self._path.name, self._board, results, reviewed,
+                                     "mbcs" if sys.platform == "win32" else "utf-8")
+            except OSError as error:
+                note = f"{note or ''} The marks for Altium could not be saved: {error.strerror or error}.".strip()
 
         def row(problem, reason=None):
             return {"where": problem.where, "check": problem.check, "amount": problem.amount, "reason": reason}
-        return {"report": self._report, "note": note,
+        return {"report": self._report, "note": note, "marked": marked,
                 "problems": [row(p) for p in reviewed.problems] + [row(*a) for a in reviewed.accepted],
                 "failed": sum(r.status == "fail" for r in results) + sum(r.status == "fail" for r in [*power, *getattr(power, "currents", ())]),
                 "unknown": sum(r.amps is None for r in power)}
@@ -350,8 +361,11 @@ def main(argv=None):
     except ImportError:
         print('The app needs one more package: pip install "pywebview>=6"', file=sys.stderr)
         return 2
-    argv = sys.argv[1:] if argv is None else argv
-    api = Api(first_board=Path(argv[0]).resolve() if argv else None)
+    parser = argparse.ArgumentParser(prog="sipi")
+    parser.add_argument("board", type=Path, nargs="?")
+    parser.add_argument("--marks", type=Path)
+    args = parser.parse_args(argv)
+    api = Api(first_board=args.board and args.board.resolve(), marks=args.marks)
     page = Path(__file__).with_name("app.html").read_text(encoding="utf-8")
     port = os.environ.get("SIPI_DEBUG_PORT")  # lets packaging/smoke_test.py drive the window
     if port:

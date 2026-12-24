@@ -41,15 +41,19 @@ def main(program, folder, altium=None):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     data = tempfile.mkdtemp()
+    marks = Path(data) / "marks.txt"
     env = dict(os.environ, SIPI_DEBUG_PORT=str(PORT), LOCALAPPDATA=data)
     began = time.monotonic()
-    app = subprocess.Popen([program, *([str(Path(altium).resolve())] if altium else [])], env=env)
+    app = subprocess.Popen([program, *([str(Path(altium).resolve()), "--marks", str(marks)] if altium else [])], env=env)
     try:
         with sync_playwright() as p:
             page = attach(p)
             if altium:
                 print("Altium:", checked(page, 400), "|", page.inner_text("#title"))
                 assert page.inner_text("#file").lower().endswith(".pcbdoc")
+                name, message, *lines = marks.read_text(encoding="mbcs").splitlines()
+                assert name == Path(altium).name and not message and lines
+                print(len(lines), "marks for Altium, such as", lines[0])
                 ImageGrab.grab().save(folder / "altium.png")
                 return
             page.wait_for_selector("#open:enabled", timeout=60000)

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .altium import open_board
 from .kicad import BoardError
+from .marks import write_marks
 from .power import PowerFileError, check_power, read_setup, template
 from .report import html_report, text_report
 from .review import (CHECKS, AcceptedFileError, accept, accepted_file, check_older, compare,
@@ -69,6 +70,8 @@ def main(argv=None):
                              "back. Checks: " + ", ".join(CHECKS))
     parser.add_argument("--accepted", type=Path, metavar="FILE",
                         help="list of accepted problems (default: the board's name with .accepted.json)")
+    parser.add_argument("--marks", type=Path, metavar="FILE",
+                        help="also write where the open problems are, which the KiCad button uses")
     parser.add_argument("--kicad-cli", metavar="FILE",
                         help="KiCad's kicad-cli program, which converts Altium boards (default: look for it)")
     args = parser.parse_args(argv)
@@ -104,6 +107,8 @@ def main(argv=None):
             reviewed.changes, reviewed.unchanged = compare(older, checked, limits)
         if args.html:
             args.html.write_text(html_report(board, args.board.name, results, limits, power, reviewed), encoding="utf-8")
+        if args.marks:
+            write_marks(args.marks, args.board.name, board, results, reviewed)
     except (AcceptedFileError, BoardError, PowerFileError, OSError) as error:
         print(f"sipi: {error}", file=sys.stderr)
         return 2

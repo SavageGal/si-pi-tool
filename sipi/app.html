@@ -369,6 +369,7 @@ async function check() {
   $("#message").className = done.note ? "bad" : "";
   $("#message").hidden = !$("#message").textContent;
   $("#state").textContent = done.failed ? `${done.failed} ${done.failed === 1 ? "item fails" : "items fail"}` : "Nothing fails";
+  if (done.marked !== null) $("#state").textContent += ". Run ShowProblems in Altium to mark them on the board";
 }
 
 async function save() {
