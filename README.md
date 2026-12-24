@@ -34,5 +34,9 @@ CST Studio Suite for 90% of them, with a median difference of 0.6%.
 - Solder mask is assumed to have a dielectric constant of 3.3 when the board does not give one.
 - Copper areas must be filled in KiCad before saving.
 
+## Licence
+
+Apache License 2.0, see [LICENSE](LICENSE).
+
 `examples/hdmi-mipi-bridge` is from https://github.com/antmicro/hdmi-mipi-bridge
-(Copyright Antmicro, Apache License 2.0).
+(Copyright Antmicro, Apache License 2.0) and keeps its own licence file.
