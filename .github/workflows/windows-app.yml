@@ -94,4 +94,4 @@ jobs:
           done
           gh release create "$tag" --draft --target "$GITHUB_SHA" --title "sipi ${tag#v}" \
             --notes "Windows app: download sipi.exe and open it. It is not signed, so Windows may warn about it the first time. Altium boards need KiCad 10 or newer." \
-            sipi-windows/dist/sipi.exe sipi-windows/screenshots/*.png altium-screenshots/*.png
+            sipi-windows/dist/sipi.exe
