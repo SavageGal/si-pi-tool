@@ -1,0 +1,104 @@
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from sipi.app import Api, missing_values
+from sipi.kicad import BoardError, read_board
+from sipi.power import read_setup
+
+SAMPLE = next((Path(__file__).parent.parent / "examples" / "hdmi-mipi-bridge").glob("*.kicad_pcb"))
+
+LIMITS = {"tolerance": 10, "skew": 2, "plane_gap": 0.5}
+
+
+@pytest.fixture
+def board(tmp_path):
+    for ending in (".kicad_pcb", ".kicad_pro", ".power.json"):
+        shutil.copy(SAMPLE.with_suffix(ending), tmp_path / f"board{ending}")
+    return tmp_path / "board.kicad_pcb"
+
+
+@pytest.fixture
+def api(tmp_path):
+    return Api(data=tmp_path / "data")
+
+
+def test_saved_values_survive_opening_and_saving(api, board):
+    file = board.with_suffix(".power.json")
+    before = json.loads(file.read_text(encoding="utf-8"))
+    opened = api.open_board(str(board))
+    assert "error" not in opened
+    api.save_power(opened["rows"], opened["extra"])
+    assert json.loads(file.read_text(encoding="utf-8")) == before
+
+
+def test_unticked_row_leaves_the_file_and_comes_back_unticked(api, board):
+    opened = api.open_board(str(board))
+    opened["rows"]["loads"][0]["used"] = False
+    gone = opened["rows"]["loads"][0]
+    api.save_power(opened["rows"], opened["extra"])
+    setup = read_setup(board.with_suffix(".power.json"), read_board(board))
+    assert (gone["part"], gone["net"]) not in {(r["part"], r["net"]) for r in setup.loads}
+    again = api.open_board(str(board))["rows"]["loads"]
+    assert [r["used"] for r in again if (r["part"], r["net"]) == (gone["part"], gone["net"])] == [False]
+
+
+def test_board_without_a_power_file_says_what_is_missing(api, board):
+    board.with_suffix(".power.json").unlink()
+    opened = api.open_board(str(board))
+    assert not opened["saved"]
+    assert any(text.startswith("FB") for text in missing_values(opened["rows"]))
+    done = api.check(opened["rows"], opened["extra"], LIMITS)
+    assert "resistance" in done["note"] and "Signal checks" in done["report"]
+    assert not board.with_suffix(".power.json").exists()  # checking must not write beside the board
+
+
+def test_changed_current_changes_the_report(api, board):
+    opened = api.open_board(str(board))
+    opened["rows"]["loads"] = [next(r for r in opened["rows"]["loads"] if r["amps"])]
+    first = api.check(opened["rows"], opened["extra"], LIMITS)
+    assert first["note"] is None and "Voltage drop" in first["report"]
+    opened["rows"]["loads"][0]["amps"] = 20.0
+    second = api.check(opened["rows"], opened["extra"], LIMITS)
+    assert "The worst pin gets" in second["report"] and "The worst pin gets" not in first["report"]
+
+
+def test_broken_power_file_still_shows_the_signals(api, board):
+    file = board.with_suffix(".power.json")
+    file.write_text("{", encoding="utf-8")
+    opened = api.open_board(str(board))
+    assert "not readable" in opened["powerNote"]
+    assert "Signal checks" in api.check(opened["rows"], opened["extra"], LIMITS)["report"]
+    assert file.read_text(encoding="utf-8") == "{"
+
+
+def test_unusable_files_are_explained(api, tmp_path):
+    (tmp_path / "bad.kicad_pcb").write_text("(kicad_sch)", encoding="utf-8")
+    assert "not a KiCad board" in api.open_board(str(tmp_path / "bad.kicad_pcb"))["error"]
+    assert "gone.kicad_pcb" in api.open_board(str(tmp_path / "gone.kicad_pcb"))["error"]
+    assert "Choose a KiCad" in api.open_board(str(tmp_path / "notes.txt"))["error"]
+
+
+def test_recent_boards_are_remembered_but_not_the_sample(api, board):
+    api.open_board(str(board))
+    assert [r["file"] for r in api.start()["recent"]] == [board.name]
+    assert "error" not in api.open_sample()
+    assert [r["file"] for r in api.start()["recent"]] == [board.name]
+
+
+def test_altium_board_without_kicad_asks_for_it(api, tmp_path, monkeypatch):
+    def missing():
+        raise BoardError("not found")
+    monkeypatch.setattr("sipi.app.find_kicad_cli", missing)
+    assert "KiCad 10" in api.open_board(str(tmp_path / "board.PcbDoc"))["needsKicad"]
+
+
+def test_target_impedance_is_used_and_remembered(api, board):
+    opened = api.open_board(str(board))
+    opened["rows"]["loads"] = []
+    pair = opened["signals"][0]
+    api.check(opened["rows"], opened["extra"], LIMITS, [[pair, 63.0]])
+    assert [r.target for r in api._signals[1] if r.name == pair] == [63.0]
+    assert api.open_board(str(board))["targets"] == [[pair, 63.0]]

@@ -1,0 +1,63 @@
+name: Windows app
+
+on:
+  push:
+    branches: [main, windows-app]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install ".[app,test]" pyinstaller pillow playwright
+      - run: python -m pytest -q
+      - name: Build the program
+        run: >
+          python -m PyInstaller packaging/sipi_app.py --name sipi --onefile --windowed --paths .
+          --add-data "sipi/app.html;sipi"
+          --add-data "examples/hdmi-mipi-bridge;examples/hdmi-mipi-bridge"
+          --add-data "LICENSE;."
+          --exclude-module tkinter --exclude-module PIL --exclude-module playwright --exclude-module pytest
+      - name: Click through it
+        run: python packaging/smoke_test.py dist/sipi.exe screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sipi-windows
+          path: |
+            dist/sipi.exe
+            screenshots
+
+  altium:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: sipi-windows
+      - run: pip install pillow playwright
+      - run: choco install kicad --yes --no-progress
+      - name: Open an Altium board
+        shell: bash
+        run: |
+          # "dione" by jsloan256, CC BY 4.0, https://github.com/jsloan256/dione
+          curl -fsSLo dione.PcbDoc https://raw.githubusercontent.com/jsloan256/dione/e3af3de05ecd5528f787c2142de16199e00a0b46/003-00006.PcbDoc
+          python packaging/smoke_test.py dist/sipi.exe altium-screenshots "$PWD/dione.PcbDoc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: altium-screenshots
+          path: altium-screenshots

@@ -109,7 +109,8 @@ def _fill_planes(command, converted, board):
 
 def _run(command):
     try:
-        return subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+        return subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=TIMEOUT,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # Windows only
     except OSError as error:
         raise BoardError(f"cannot run {command[0]}: {error}") from error
     except subprocess.TimeoutExpired as error:

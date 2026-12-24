@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sipi</title>
+<style>
+/* Solder mask green for the frame, bare copper for the one main action. */
+:root{color-scheme:light dark;--mask:#0d4537;--silk:#f3f8f5;--copper:#a9561f;--copper-ink:#fff;--page:#fbfcfb;--panel:#eff4f1;
+ --text:#1c2321;--soft:#55625e;--line:#cdd7d2;--field:#fff;--fail:#c62828}
+@media(prefers-color-scheme:dark){:root{--mask:#0a3329;--copper:#e09a62;--copper-ink:#24140a;--page:#121816;--panel:#1a2320;
+ --text:#e6ebe9;--soft:#a0ada9;--line:#35433e;--field:#101614;--fail:#ff7b72}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--text);background:var(--page)}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:4px;padding:6px 14px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button.main{background:var(--copper);color:var(--copper-ink);border-color:transparent;font-weight:600}
+:focus-visible{outline:2px solid var(--copper);outline-offset:2px}
+header{background:var(--mask);color:var(--silk);display:flex;align-items:center;gap:10px;padding:10px 16px}
+header div{flex:1;min-width:0}header h1{font-size:17px;font-weight:600;margin:0;line-height:1.25}
+header p{margin:0;font-size:12px;opacity:.8}header h1,header p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header button{border-color:#ffffff59}header button:hover:enabled{background:#ffffff1f}header :focus-visible{outline-color:var(--silk)}
+
+#welcome{flex:1;overflow:auto;display:flex}
+#welcome>div{margin:auto;width:min(560px,100%);padding:32px 24px}
+#welcome h2{font-size:30px;line-height:1.15;font-weight:600;margin:0 0 10px;letter-spacing:-.01em}
+#welcome p{color:var(--soft);font-size:15px;margin:0 0 22px}
+#welcome .main{font-size:16px;padding:10px 22px}
+#welcome .main+button{font-size:16px;padding:10px 18px;margin-left:8px}
+#recent{margin-top:36px}#recent h3{font-size:14px;margin:0 0 4px}
+#recent button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:9px 4px}
+#recent button:hover{background:var(--panel)}#recent small{display:block;color:var(--soft);overflow-wrap:anywhere}
+
+#work{flex:1;min-height:0;display:flex}
+#side{width:430px;flex:none;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--line)}
+#form{flex:1;overflow-y:auto;padding:16px}
+#form h2{font-size:17px;margin:0}#form .hint{color:var(--soft);margin:3px 0 12px}
+.chip{margin:0 0 18px}.chip h3{font-size:14px;margin:0 0 2px}.chip h3 span{font-weight:400;color:var(--soft)}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{font-size:12px;font-weight:400;color:var(--soft);text-align:left;padding:2px 4px;vertical-align:bottom}
+td{padding:3px 4px;border-top:1px solid var(--line)}
+td.name label{display:flex;gap:7px;align-items:flex-start;overflow-wrap:anywhere}
+td.name input{margin:3px 0 0;flex:none}td.mid{text-align:center}
+tr.off td:not(.name){opacity:.4}
+col.n{width:84px}col.g{width:48px}
+input[type=number],input[type=text]{width:100%;font:inherit;font-variant-numeric:tabular-nums;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:3px;padding:3px 6px;appearance:textfield}
+input::-webkit-inner-spin-button{display:none}
+input[type=checkbox]{accent-color:var(--copper)}
+input.need,input:invalid{border-color:var(--fail)}
+details{border-top:1px solid var(--line);padding:9px 0}summary{cursor:pointer;font-weight:600}
+summary span{font-weight:400;color:var(--soft)}details .hint{margin:6px 0}
+#d-targets button{margin-top:6px;padding:3px 10px}#d-targets td button{margin:0;padding:3px 7px}
+#limits label{display:flex;align-items:center;gap:10px;padding:4px 0}#limits label span{flex:1}#limits input{width:84px}
+#actions{padding:12px 16px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px}
+#state{flex:1;color:var(--soft);font-size:12px;line-height:1.3}
+
+#result{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+#message{padding:9px 16px;border-bottom:1px solid var(--line);background:var(--panel)}#message.bad{color:var(--fail);font-weight:600}
+iframe{flex:1;border:0;width:100%;background:var(--page)}iframe.old{opacity:.45}
+#busy{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;gap:10px;font-size:16px}
+#busy i{width:180px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--copper) 0 0) 0/35% 100% no-repeat var(--line);animation:run 1.3s ease-in-out infinite alternate}
+@keyframes run{to{background-position:100%}}@media(prefers-reduced-motion:reduce){#busy i{animation:none}}
+dialog{border:1px solid var(--line);border-radius:6px;background:var(--page);color:var(--text);max-width:520px;padding:20px 22px}
+dialog::backdrop{background:#0008}dialog h2{font-size:18px;margin:0 0 6px}dialog p{margin:0 0 16px;overflow-wrap:anywhere}
+dialog pre{font-size:12px;max-height:180px;overflow:auto;background:var(--panel);padding:8px;user-select:text}
+dialog form{display:flex;justify-content:flex-end;gap:8px}
+</style>
+</head>
+<body>
+<header id="bar" hidden>
+ <div><h1 id="title"></h1><p id="file"></p></div>
+ <button id="another">Open another board</button>
+ <button id="export" disabled>Save report</button>
+</header>
+
+<main id="welcome"><div>
+ <h2>Check a circuit board</h2>
+ <p>See whether its fast signals and power supplies are sound. Open a KiCad board (.kicad_pcb) or an Altium board (.PcbDoc).</p>
+ <button class="main" id="open" disabled>Open a board</button><button id="sample" hidden>Try the sample board</button>
+ <section id="recent" hidden><h3>Recent boards</h3><div></div></section>
+</div></main>
+
+<main id="work" hidden>
+ <section id="side" aria-label="Values for the checks">
+  <div id="form">
+   <h2>Chip currents</h2>
+   <p class="hint" id="chiphint"></p>
+   <div id="loads"></div>
+   <details id="d-sources"><summary></summary><p class="hint">Where power comes onto the board. Untick connectors that only pass it on.</p><div></div></details>
+   <details id="d-regulators"><summary></summary><p class="hint">Give a switching regulator its efficiency, such as 90. Leave it blank for a linear one.</p><div></div></details>
+   <details id="d-series"><summary></summary><p class="hint">Parts that a supply passes through. Their datasheets give the resistance.</p><div></div></details>
+   <details id="d-targets"><summary>Target impedance</summary>
+    <p class="hint">For signals whose net class does not name a target. Use * for any letters: USB* covers every signal that starts with USB.</p>
+    <div></div><button id="addtarget">Add a target</button><datalist id="signals"></datalist></details>
+   <details id="limits"><summary>Signal limits</summary>
+    <label><span>Impedance error allowed (%)</span><input type="number" min="0" step="any" required data-limit="tolerance"></label>
+    <label><span>Mismatch allowed within a pair (ps)</span><input type="number" min="0" step="any" required data-limit="skew"></label>
+    <label><span>Track allowed without a plane (mm)</span><input type="number" min="0" step="any" required data-limit="plane_gap"></label>
+   </details>
+  </div>
+  <div id="actions"><span id="state" role="status"></span><button id="save">Save values</button><button class="main" id="run">Check board</button></div>
+ </section>
+ <section id="result" aria-label="Report">
+  <div id="message" role="status" hidden></div>
+  <iframe id="report" title="Board report" sandbox="allow-same-origin"></iframe>
+ </section>
+</main>
+<div id="busy" role="status" hidden><i></i><span></span></div>
+<dialog id="ask"><h2></h2><p></p><pre hidden></pre><form method="dialog"></form></dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const api = () => window.pywebview.api;
+let board = null, unsaved = false, working = false, limits = {};
+
+function ask(title, text, buttons = ["Close"], detail = "") {
+  const box = $("#ask");
+  box.querySelector("h2").textContent = title;
+  box.querySelector("p").textContent = text;
+  const pre = box.querySelector("pre");
+  pre.textContent = detail; pre.hidden = !detail;
+  box.querySelector("form").replaceChildren(...buttons.map((b, i) =>
+    el("button", {value: String(i), textContent: b, className: i === buttons.length - 1 ? "main" : ""})));
+  box.returnValue = "";
+  box.showModal();
+  return new Promise(done => box.addEventListener("close", () => done(box.returnValue === "" ? -1 : +box.returnValue), {once: true}));
+}
+
+async function busy(text, job) {
+  if (working) return null;
+  working = true;
+  // The bar covers only the report, when there is one.
+  (board ? $("#result") : document.body).append($("#busy"));
+  $("#busy span").textContent = text;
+  $("#busy").hidden = !text;
+  document.querySelectorAll("button").forEach(b => { b.dataset.was = b.disabled; b.disabled = true; });
+  try {
+    return await job();
+  } catch (error) {
+    return {error: "The app could not finish that.", detail: String(error)};
+  } finally {
+    working = false;
+    $("#busy").hidden = true;
+    document.querySelectorAll("button").forEach(b => { b.disabled = b.dataset.was === "true"; });
+  }
+}
+
+function setUnsaved(value) {
+  unsaved = value;
+  api().set_unsaved(value);
+}
+
+function edited() {
+  if (!unsaved) setUnsaved(true);
+  $("#state").textContent = "Changed since the last check";
+}
+
+const shown = (value, scale) => value == null ? "" : String(Number((value * scale).toPrecision(12)));
+
+function number(row, field, label, {scale = 1, needed = false, min = "0"} = {}) {
+  const input = el("input", {type: "number", step: "any", min, value: shown(row[field], scale), ariaLabel: `${row.part} ${label}`});
+  const mark = () => input.classList.toggle("need", needed && row.used && input.value === "");
+  input.addEventListener("input", () => {
+    if (input.validity.valid) row[field] = input.value === "" ? null : Number((Number(input.value) / scale).toPrecision(12));
+    mark(); edited();
+  });
+  mark();
+  return input;
+}
+
+function tick(row, text, line, refresh) {
+  const box = el("input", {type: "checkbox", checked: row.used});
+  const show = () => line.classList.toggle("off", !row.used);
+  box.addEventListener("change", () => { row.used = box.checked; show(); refresh(); edited(); });
+  show();
+  return el("td", {className: "name"}, el("label", {title: row.note || ""}, box, el("span", {textContent: text})));
+}
+
+function table(headings, widths, rows, build) {
+  const body = el("tbody");
+  for (const row of rows) {
+    const line = el("tr");
+    const fill = () => line.replaceChildren(...build(row, line, fill));
+    fill();
+    body.append(line);
+  }
+  return el("table", {}, el("colgroup", {}, ...widths.map(c => el("col", {className: c}))),
+    el("thead", {}, el("tr", {}, ...headings.map(h => el("th", {scope: "col", textContent: h})))), body);
+}
+
+const cell = (...kids) => el("td", {}, ...kids);
+
+function drawForm() {
+  const {rows, values} = board;
+  const chips = new Map();
+  for (const row of rows.loads) chips.set(row.part, [...(chips.get(row.part) || []), row]);
+  $("#chiphint").textContent = board.powerNote
+    ? "The saved power file has a mistake, so power is not checked. Fix the file and open the board again."
+    : chips.size ? "The most each chip draws from each supply, from its datasheet. Blank supplies are not checked for voltage drop."
+    : "No chips with a recognised supply were found on this board.";
+  $("#loads").replaceChildren(...[...chips].map(([part, list]) => {
+    const known = values[part] ? ` ${values[part]}` : "";
+    return el("div", {className: "chip"}, el("h3", {}, part, el("span", {textContent: known})),
+      table(["Supply", "Current (mA)", "Minimum (V)", "Guess"], ["", "n", "n", "g"], list, (row, line, fill) => {
+        const guess = el("input", {type: "checkbox", checked: !!row.estimate, ariaLabel: `${part} ${row.net} current is a guess`});
+        guess.addEventListener("change", () => { row.estimate = guess.checked; edited(); });
+        const mid = cell(guess); mid.className = "mid";
+        return [tick(row, row.net, line, fill), cell(number(row, "amps", `${row.net} current in mA`, {scale: 1000})),
+          cell(number(row, "min_volts", `${row.net} minimum volts`, {min: ""})), mid];
+      }));
+  }));
+  const section = (id, name, headings, widths, build) => {
+    const box = $(`#d-${id}`), list = rows[id];
+    box.hidden = !list.length;
+    box.querySelector("summary").replaceChildren(name, el("span", {textContent: ` (${list.length})`}));
+    box.querySelector("div").replaceChildren(table(headings, widths, list, build));
+    const field = {sources: "volts", regulators: "volts", series: "ohms"}[id];
+    box.open = list.some(r => r.used && r[field] == null);
+  };
+  section("sources", "Power inputs", ["Part and supply", "Voltage (V)"], ["", "n"], (row, line, fill) =>
+    [tick(row, `${row.part} on ${row.net}`, line, fill), cell(number(row, "volts", `${row.net} volts`, {needed: true, min: ""}))]);
+  section("regulators", "Regulators", ["Part, from and to", "Output (V)", "Efficiency (%)"], ["", "n", "n"], (row, line, fill) =>
+    [tick(row, `${row.part} from ${row.input} to ${row.output}`, line, fill),
+      cell(number(row, "volts", "output volts", {needed: true, min: ""})), cell(number(row, "efficiency", "efficiency", {scale: 100}))]);
+  section("series", "Beads and links", ["Part", "Resistance (Ω)"], ["", "n"], (row, line, fill) =>
+    [tick(row, `${row.part} ${values[row.part] || ""}`, line, fill), cell(number(row, "ohms", "ohms", {needed: true}))]);
+  $("#save").hidden = !!board.powerNote;
+  $("#signals").replaceChildren(...board.signals.map(s => el("option", {value: s})));
+  $("#d-targets").open = board.targets.length > 0;
+  drawTargets();
+}
+
+function drawTargets() {
+  const changed = () => { $("#state").textContent = "Changed since the last check"; };
+  $("#d-targets div").replaceChildren(...board.targets.length ? [table(["Signal", "Target (Ω)", ""], ["", "n", "g"], board.targets, target => {
+    const name = el("input", {type: "text", value: target[0], required: true, ariaLabel: "Signal name"});
+    name.setAttribute("list", "signals");
+    name.addEventListener("input", () => { target[0] = name.value; changed(); });
+    const ohms = el("input", {type: "number", min: "1", max: "999", step: "any", required: true, value: target[1], ariaLabel: "Target in ohms"});
+    ohms.addEventListener("input", () => { target[1] = Number(ohms.value); changed(); });
+    const remove = el("button", {textContent: "✕", ariaLabel: "Remove target"});
+    remove.onclick = () => { board.targets = board.targets.filter(t => t !== target); drawTargets(); changed(); };
+    return [cell(name), cell(ohms), cell(remove)];
+  })] : []);
+}
+
+async function openBoard(call) {
+  if (unsaved && await ask("Open another board?", `Your changes to ${board.powerFile} are not saved.`,
+      ["Keep editing", "Open without saving"]) !== 1) return;
+  const found = await busy("Reading the board", call);
+  if (!found || found.path === null) return;
+  if (found.error) return void ask("This board could not be opened", found.error, ["Close"], found.detail);
+  if (found.needsKicad) {
+    const answer = await ask("This Altium board needs KiCad", found.needsKicad, ["Cancel", "Find it on this computer", "Get KiCad"]);
+    if (answer === 2) api().get_kicad();
+    if (answer === 1) {
+      const chosen = await busy("", () => api().find_kicad());
+      if (chosen?.found) await openBoard(call);
+    }
+    return;
+  }
+  board = found;
+  setUnsaved(false);
+  $("#title").textContent = board.title;
+  $("#file").textContent = board.path;
+  $("#welcome").hidden = true;
+  $("#bar").hidden = $("#work").hidden = false;
+  $("#report").srcdoc = "";
+  $("#message").hidden = true;
+  $("#export").disabled = true;
+  drawForm();
+  $("#form").scrollTop = 0;
+  await check();
+}
+
+async function choose() {
+  const picked = await busy("", () => api().choose_board());
+  if (!picked) return;
+  if (picked.error) return void ask("The file list could not be opened", picked.error, ["Close"], picked.detail);
+  if (picked.path) await openBoard(() => api().open_board(picked.path));
+}
+
+async function check() {
+  const wrong = [...document.querySelectorAll("#form input")].find(i => !i.validity.valid);
+  if (wrong) {
+    const box = wrong.closest("details");
+    if (box) box.open = true;
+    return void wrong.reportValidity();
+  }
+  document.querySelectorAll("[data-limit]").forEach(i => { limits[i.dataset.limit] = Number(i.value); });
+  const frame = $("#report"), top = frame.contentDocument?.scrollingElement?.scrollTop || 0;
+  frame.classList.add("old");
+  const done = await busy("Checking the board", () => api().check(board.rows, board.extra, limits, board.targets));
+  frame.classList.remove("old");
+  if (!done) return;
+  if (done.error) return void ask("The checks did not finish", done.error, ["Close"], done.detail);
+  frame.addEventListener("load", () => { frame.contentDocument.scrollingElement.scrollTop = top; }, {once: true});
+  frame.srcdoc = done.report;
+  $("#export").disabled = false;
+  const note = done.note || (done.unknown ? `${done.unknown} ${done.unknown === 1 ? "supply has" : "supplies have"} no current yet, so voltage drop there is not checked.` : "");
+  $("#message").textContent = board.powerNote || note;
+  $("#message").className = done.note ? "bad" : "";
+  $("#message").hidden = !$("#message").textContent;
+  $("#state").textContent = done.failed ? `${done.failed} ${done.failed === 1 ? "item fails" : "items fail"}` : "Nothing fails";
+}
+
+async function save() {
+  const done = await busy("", () => api().save_power(board.rows, board.extra));
+  if (!done) return;
+  if (done.error) return void ask("The values were not saved", done.error, ["Close"], done.detail);
+  unsaved = false;
+  $("#state").textContent = `Saved in ${board.powerFile}`;
+}
+
+async function saveReport() {
+  const done = await busy("", () => api().save_report());
+  if (!done) return;
+  if (done.error) return void ask("The report was not saved", done.error, ["Close"], done.detail);
+  if (done.file) $("#state").textContent = `Report saved as ${done.file.split(/[\\/]/).pop()}`;
+}
+
+$("#open").onclick = $("#another").onclick = choose;
+$("#sample").onclick = () => openBoard(() => api().open_sample());
+$("#run").onclick = check;
+$("#save").onclick = save;
+$("#addtarget").onclick = () => { board.targets.push(["", ""]); drawTargets(); $("#d-targets tr:last-child input").focus(); };
+$("#export").onclick = saveReport;
+$("#form").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.type === "number") check(); });
+document.querySelectorAll("[data-limit]").forEach(i => i.addEventListener("input", () => { $("#state").textContent = "Changed since the last check"; }));
+
+async function start() {
+  const info = await api().start();
+  if (info.error) return void ask("The app did not start properly", info.error, ["Close"], info.detail);
+  document.querySelectorAll("[data-limit]").forEach(i => { i.value = info.limits[i.dataset.limit]; });
+  $("#open").disabled = false;
+  $("#sample").hidden = !info.sample;
+  $("#recent").hidden = !info.recent.length;
+  $("#recent div").replaceChildren(...info.recent.map(r => {
+    const b = el("button", {}, r.file, el("small", {textContent: r.folder}));
+    b.onclick = () => openBoard(() => api().open_board(r.path));
+    return b;
+  }));
+  if (info.first) await openBoard(() => api().open_board(info.first));
+}
+if (window.pywebview?.api?.start) start(); else window.addEventListener("pywebviewready", start, {once: true});
+</script>
+</body>
+</html>

@@ -14,8 +14,15 @@ dependencies = ["numpy", "scipy", "olefile"]
 [project.scripts]
 sipi = "sipi.cli:main"
 
+[project.gui-scripts]
+sipi-app = "sipi.app:main"
+
 [project.optional-dependencies]
+app = ["pywebview>=6"]
 test = ["pytest"]
 
 [tool.setuptools]
 packages = ["sipi"]
+
+[tool.setuptools.package-data]
+sipi = ["app.html"]
