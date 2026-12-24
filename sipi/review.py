@@ -3,9 +3,10 @@
 import copy
 import json
 from dataclasses import dataclass, field
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from .decoupling import FAR
+from .factories import FactoryChange
 from .power import PowerFileError, PowerResults, check_power, read_setup
 from .signal import check_signals
 
@@ -41,6 +42,7 @@ class Review:
     changes: List[Tuple[str, str, str, str]] = field(default_factory=list)  # change, where, check, detail
     unchanged: int = 0
     older_note: str = ""
+    layers: Optional[FactoryChange] = None  # set when a factory's layers are used
 
 
 def find_problems(results, limits, power=()):

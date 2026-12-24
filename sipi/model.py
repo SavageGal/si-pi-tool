@@ -106,6 +106,7 @@ class Board:
     length_limits: Dict[str, float] = field(default_factory=dict)  # net: mm its pair may differ by, from the board's rules
     size_limits: Dict[Tuple[str, str], Dict[str, Tuple[float, float]]] = field(default_factory=dict)  # by net and layer: allowed "width" and "gap" in mm
     warnings: List[str] = field(default_factory=list)  # what a reader could not bring across
+    factory: str = ""  # whose layers are used, if not the board's own
     program: str = "KiCad"  # whose coordinates the reports use
     origin: Optional[Point] = None  # set when that program's y axis points up from here
 

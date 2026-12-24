@@ -141,6 +141,26 @@ because a board file does not give them.
 
 The currents in the sample's power file come from datasheets, and its guesses are marked with `"estimate": true`.
 
+## Board factories
+
+    python -m sipi board.kicad_pcb --factory "JLCPCB JLC04161H-3313"
+
+This checks the board with the layers that a factory really uses in place of its own, and shows the impedance of every
+signal both ways. In the app, choose one under Board factory, or type in the layers that another factory gives you.
+
+There are profiles for common 1.6 mm boards with 4 and 6 layers from [JLCPCB](https://jlcpcb.com/impedance),
+[PCBWay](https://www.pcbway.com/multi-layer-laminated-structure.html) and
+[OSH Park](https://docs.oshpark.com/services/four-layer/), copied from their pages on 2026-12-24. Factories change their
+layers, so confirm them before you order. JLCPCB's page gives 4.6 as the dielectric constant of every core, while other
+lists of its layers give about 4.4 for some. That moves the impedance of tracks on inner layers by 2% at most.
+
+## Share the results
+
+    python -m sipi board.kicad_pcb --pdf report.pdf --xlsx report.xlsx
+
+In the app, use **Save report**. The PDF is made by Microsoft Edge, which Windows has, or by Google Chrome. The
+spreadsheet opens in Excel, LibreOffice and Google Sheets, and has every table on a sheet of its own.
+
 ## Compare versions and accept problems
 
     python -m sipi new.kicad_pcb --compare old.kicad_pcb

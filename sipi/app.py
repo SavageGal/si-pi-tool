@@ -25,14 +25,18 @@ from .analysis import find_pairs  # noqa: E402
 from .kicad import BoardError  # noqa: E402
 from .marks import write_marks  # noqa: E402
 from .power import PowerFileError, check_power, read_setup, template  # noqa: E402
-from .report import html_report  # noqa: E402
+from .report import about, html_report, report_tables  # noqa: E402
 from .review import AcceptedFileError, accept, accepted_file, check_older, compare, find_problems, read_accepted, review  # noqa: E402
+from .factories import FACTORIES, Factory, FactoryError, apply_factory, compare_layers, own_layers  # noqa: E402
 from .interfaces import interface_of  # noqa: E402
+from .share import ShareError, write_pdf, write_spreadsheet  # noqa: E402
 from .signal import Limits, check_signals, target_impedance  # noqa: E402
 
 KICAD_PAGE = "https://www.kicad.org/download/"
 BOARD_TYPES = {".kicad_pcb": "KiCad", ".pcbdoc": "Altium"}
 SAMPLE = "hdmi-mipi-bridge"
+REPORTS = {"pdf": "PDF (*.pdf)", "xlsx": "Spreadsheet (*.xlsx)", "html": "Web page (*.html)"}
+TYPED = "the layers you typed in"
 KINDS = ("sources", "regulators", "series", "loads")
 # What tells one row from another, and what a row cannot be used without.
 KEYS = {"sources": ("part", "net"), "regulators": ("part", "output"), "series": ("part",), "loads": ("part", "net")}
@@ -98,7 +102,7 @@ def _guarded(method):
         with self._lock:
             try:
                 return method(self, *args)
-            except (AcceptedFileError, BoardError, PowerFileError) as error:
+            except (AcceptedFileError, BoardError, FactoryError, PowerFileError, ShareError) as error:
                 return {"error": str(error)}
             except OSError as error:
                 return {"error": f"{error.strerror or error}: {error.filename or ''}".rstrip(": ")}
@@ -116,7 +120,7 @@ class Api:
         self._marks = marks  # a file the Altium script reads to mark the problems on the board
         self._data = data or _data_folder()
         self._examples = examples or _examples_folder()
-        self._board = self._path = self._report = self._signals = None
+        self._board = self._path = self._report = self._signals = self._own = self._tables = None
         self._older = self._older_checked = None  # (path, board), and (limits, targets, rows), result
         self._problems = []
 
@@ -153,12 +157,16 @@ class Api:
             # The board is still worth showing. Saving is off, so the file stays as it is.
             rows, extra, note = {kind: [] for kind in KINDS}, None, str(error)
         self._board, self._path, self._signals, self._report = board, path, None, None
+        self._own = self._tables = None
         self._older = self._older_checked = None
         self._problems = []
         self._remember(path)
         return {"path": str(path), "file": path.name, "title": board.title, "rows": rows, "extra": extra,
                 "values": {p.reference: p.value for p in board.parts}, "powerNote": note,
                 "targets": self._stored("targets.json", {}).get(str(path), []),
+                "factories": [{"name": f.name, "layers": f.layers} for f in FACTORIES if f.copper_count == len(board.copper_layers)],
+                "copper": board.copper_layers, "layers": own_layers(board),
+                "factory": self._stored("factories.json", {}).get(str(path)),
                 "signals": sorted({p.name for p in find_pairs(board)}), "assumed": assumed_targets(board),
                 "rules": sorted(set(board.length_limits.values())),
                 "powerFile": self._power_file(path).name, "saved": self._power_file(path).exists()}
@@ -195,9 +203,11 @@ class Api:
         accept(accepted_file(self._path), problem, reason)
         return {"file": accepted_file(self._path).name}
 
-    def _compare(self, reviewed, checked, limits, targets, rows, extra):
+    def _compare(self, reviewed, checked, limits, targets, rows, extra, factory):
         path, board = self._older
-        key = json.dumps([vars(limits), targets, rows if checked[1] else None], sort_keys=True)
+        if factory and factory.copper_count == len(board.copper_layers):
+            board = apply_factory(board, factory)
+        key = json.dumps([vars(limits), targets, factory and factory.layers, rows if checked[1] else None], sort_keys=True)
         if not self._older_checked or self._older_checked[0] != key:
             with tempfile.TemporaryDirectory() as folder:
                 now = Path(folder) / "now.power.json"
@@ -209,13 +219,20 @@ class Api:
         reviewed.changes, reviewed.unchanged = compare(older, checked, limits)
 
     @_guarded
-    def check(self, rows, extra, limits, targets=()):
+    def check(self, rows, extra, limits, targets=(), factory=None):
         """Run every check and return the report page."""
         targets = [(name.strip(), float(ohms)) for name, ohms in targets]
-        self._store_targets(targets)
+        self._store_for_board("targets.json", [list(t) for t in targets] or None)
+        self._store_for_board("factories.json", factory)
+        factory = _factory(factory)
+        board = apply_factory(self._board, factory) if factory else self._board
         limits = Limits(**{k: v if isinstance(v, bool) else float(v) for k, v in limits.items()})
-        if not self._signals or self._signals[0] != (limits, targets):
-            self._signals = (limits, targets), check_signals(self._board, limits, targets)
+        if not self._own or self._own[0] != (limits, targets):
+            self._own = (limits, targets), check_signals(self._board, limits, targets)
+        if not factory:
+            self._signals = self._own
+        elif not self._signals or self._signals[0] != (limits, targets, factory):
+            self._signals = (limits, targets, factory), check_signals(board, limits, targets)
         results, power, note = self._signals[1], [], None
         gaps = missing_values(rows)
         if extra is None:
@@ -227,15 +244,18 @@ class Api:
             note = "Power was not checked, because no chip is ticked."
         else:
             try:
-                power = check_power(self._board, self._setup(rows, extra))
+                power = check_power(board, self._setup(rows, extra))
             except PowerFileError as error:
                 note = f"Power was not checked: {error}."
         checked = results, power
         self._problems = find_problems(results, limits, power)
         results, power, reviewed = review(results, limits, power, read_accepted(accepted_file(self._path)))
         if self._older:
-            self._compare(reviewed, checked, limits, targets, rows, extra)
-        self._report = html_report(self._board, self._path.name, results, limits, power, reviewed)
+            self._compare(reviewed, checked, limits, targets, rows, extra, factory)
+        if factory:
+            reviewed.layers = compare_layers(factory, self._own[1], results)
+        self._report = html_report(board, self._path.name, results, limits, power, reviewed)
+        self._tables = board.title, about(board, self._path.name), report_tables(board, results, limits, power, reviewed)
         marked = None
         if self._marks and self._board.program == "Altium":
             try:
@@ -263,15 +283,21 @@ class Api:
         return {"file": str(target)}
 
     @_guarded
-    def save_report(self):
+    def save_report(self, kind="html"):
+        """Ask where to, and save the report as one of REPORTS."""
         import webview
         chosen = self._window.create_file_dialog(
             webview.FileDialog.SAVE, directory=str(self._path.parent),
-            save_filename=f"{self._path.stem}-report.html", file_types=("Web page (*.html)",))
+            save_filename=f"{self._path.stem}-report.{kind}", file_types=(REPORTS[kind],))
         if not chosen:
             return {"file": None}
         target = Path(chosen if isinstance(chosen, str) else chosen[0])
-        target.write_text(self._report, encoding="utf-8")
+        if kind == "pdf":
+            write_pdf(target, self._report)
+        elif kind == "xlsx":
+            write_spreadsheet(target, *self._tables)
+        else:
+            target.write_text(self._report, encoding="utf-8")
         return {"file": str(target)}
 
     @_guarded
@@ -312,12 +338,12 @@ class Api:
         path = str(path.resolve())
         self._store("recent.json", [path, *(r["path"] for r in self._recent() if r["path"] != path)][:6])
 
-    def _store_targets(self, targets):
-        """Altium boards have no place for target impedances, so the app keeps them."""
-        everything = self._stored("targets.json", {})
-        if everything.get(str(self._path), []) != [list(t) for t in targets]:
-            everything[str(self._path)] = targets
-            self._store("targets.json", everything)
+    def _store_for_board(self, name, value):
+        """Keep what the board's own file has no place for, such as Altium's target impedances."""
+        everything = self._stored(name, {})
+        if everything.get(str(self._path)) != value:
+            everything[str(self._path)] = value
+            self._store(name, {k: v for k, v in everything.items() if v is not None})
 
     def _kicad(self):
         chosen = self._stored("kicad.json", "")
@@ -342,6 +368,18 @@ class Api:
             (self._data / name).write_text(json.dumps(value), encoding="utf-8")
         except OSError:
             pass  # only a convenience
+
+
+def _factory(chosen):
+    """The factory the page chose: {"name"} of a profile, {"layers"} that were typed in, or None."""
+    if not chosen:
+        return None
+    if "layers" in chosen:
+        return Factory(TYPED, [tuple(layer) for layer in chosen["layers"]])
+    found = next((f for f in FACTORIES if f.name == chosen["name"]), None)
+    if not found:
+        raise FactoryError(f"The profile {chosen['name']} is not in this version of the app. Choose another.")
+    return found
 
 
 def _data_folder():

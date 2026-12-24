@@ -4,6 +4,7 @@ import math
 from html import escape
 
 from .analysis import find_pairs, find_rails, ground_area
+from .factories import READ_ON
 from .model import arc_points
 from .decoupling import BAND, FAR, KEPT, RIPPLE, SPAN, STEP
 from .review import Review, find_problems
@@ -135,10 +136,25 @@ def _changes(review):
             ["Change", "Where", "Check", "Detail"], [list(c) for c in review.changes])
 
 
+def _factory_table(layers):
+    factory = layers.factory
+    came = f" The layers are from {factory.source}, read on {READ_ON}." if factory.source else ""
+    return (f"Built with {factory.name}", "Every check in this report uses these layers in place of the board's own. "
+            f"They are listed under Stackup.{came} {factory.note} Ask the factory to confirm them before you order.".replace("  ", " "),
+            ["Signal", "Target (ohm)", "Board's own layers (ohm)", "Result", "This factory (ohm)", "Result here"], layers.rows)
+
+
+def report_tables(board, results, limits, power=(), review=None):
+    """Every table of the report as (title, note, headings, rows)."""
+    return list(_tables(board, results, limits, power, review or Review(find_problems(results, limits, power))))
+
+
 def _tables(board, results, limits, power, review):
     """Yield (title, note, headings, rows) for each section."""
     if review.older:
         yield _changes(review)
+    if review.layers:
+        yield _factory_table(review.layers)
     yield _signal_table(results, limits)
     if power:
         yield _power_table(power)
@@ -166,7 +182,7 @@ def _tables(board, results, limits, power, review):
     if grouped:
         yield "Notes", "", ["Where", "Note"], [[", ".join(v), k[0].upper() + k[1:] + "."] for k, v in grouped.items()]
 
-    yield ("Stackup", "", ["Layer", "Type", "Thickness (mm)", "Material", "Dielectric constant", "Loss tangent"], [
+    yield ("Stackup", f"These are the layers of {board.factory}, not the board's own." if board.factory else "", ["Layer", "Type", "Thickness (mm)", "Material", "Dielectric constant", "Loss tangent"], [
         [s.name, s.kind, _num(s.thickness, 3), s.material or "-",
          "-" if s.kind == "copper" else _num(s.epsilon_r),
          "-" if s.kind == "copper" else _num(s.loss_tangent, 3)]
@@ -205,6 +221,11 @@ def _facts(board):
     if bounds:
         facts.insert(0, f"{bounds[2] - bounds[0]:.1f} × {bounds[3] - bounds[1]:.1f} mm")
     return facts
+
+
+def about(board, source):
+    """What the board is, line by line."""
+    return [f"{source}: {', '.join(_facts(board))}", *_warnings(board)]
 
 
 def _warnings(board):
@@ -318,7 +339,7 @@ def _drawing(board, results, power=()):
             f'{outline}{"".join(plain)}{"".join(bright)}{marks}</svg>'
             '<p>All copper layers, seen from the top. Checked signals: <b class="fail">red fails</b>, '
             '<b class="pass">blue passes or was accepted</b>, <b class="open">purple could not be fully checked</b>. '
-            "Circles mark plane breaks, via problems and copper with too much current. Hover over a track to see its net.</p>")
+            "Circles mark plane breaks, via problems and copper with too much current.<span class=screen> Hover over a track to see its net.</span></p>")
 
 
 _STYLE = """
@@ -338,6 +359,11 @@ figcaption{font-size:14px;font-weight:600;overflow-wrap:anywhere}figcaption smal
 .grid{stroke:var(--line);stroke-width:1}.band{fill:var(--line);opacity:.35}.line{stroke:var(--pass);stroke-width:2}
 .limit{stroke:var(--text);stroke-width:1.5;stroke-dasharray:5 4}.hit{fill:transparent}
 .warn{color:var(--fail);font-weight:600}
+@page{size:A4 landscape;margin:12mm}
+@media print{:root{color-scheme:light;--text:#1c2321;--soft:#4b5653;--line:#d5dcd9;--page:#fff;--track:#a9b8b2;--fail:#c62828;--pass:#1769c2;--open:#8142b8}
+body{max-width:none;padding:0;font-size:12px}table{font-size:9.5px}th,td{padding:3px 8px 3px 0;white-space:normal;overflow-wrap:anywhere}th{vertical-align:bottom}
+td{print-color-adjust:exact}.wrap{overflow:visible}thead{display:table-header-group}tr,figure,svg{break-inside:avoid}h2,h2+p:has(+.curves){break-after:avoid}h2{margin-top:22px}.screen{display:none}
+svg{max-height:150mm}.curves{grid-template-columns:repeat(3,1fr)}}
 """
 
 

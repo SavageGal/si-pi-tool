@@ -5,6 +5,7 @@ screenshots in the folder.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,26 @@ def main(program, folder, altium=None):
             saved = next(Path(data).glob("sipi/sample-*/*.power.json")).read_text(encoding="utf-8")
             assert '"amps": 20' in saved
             print("changed a current, checked again and saved")
+
+            page.locator("#d-factory summary").click()
+            page.select_option("#factory", "JLCPCB 4 layers, JLC04161H-3313")
+            page.click("#run")
+            page.wait_for_selector("#busy", state="hidden", timeout=240000)
+            page.wait_for_timeout(700)
+            assert report.get_by_role("heading", name="Built with JLCPCB").count() == 1
+            ImageGrab.grab().save(folder / "factory.png")
+            for button, ending in (("Spreadsheet", "xlsx"), ("PDF", "pdf")):
+                page.click("#export")
+                page.click(f"#ask button:has-text('{button}')")
+                time.sleep(4)  # Windows' own window for saving, which starts in the board's folder
+                ImageGrab.grab().save(folder / f"save-{ending}.png")
+                subprocess.run(["powershell", "-Command", "(New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')"], check=True)
+                page.wait_for_function("document.querySelector('#state').textContent.startsWith('Report saved')", timeout=120000)
+                made = next(Path(data).glob(f"sipi/sample-*/*-report.{ending}"))
+                assert made.stat().st_size > 5000
+                shutil.copy(made, folder)
+                page.evaluate("document.querySelector('#state').textContent = ''")
+            print("used a factory's layers and saved a spreadsheet and a PDF")
     except Exception:
         ImageGrab.grab().save(folder / "failed.png")
         print("the program", "is still running" if app.poll() is None else f"stopped with {app.returncode}")

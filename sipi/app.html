@@ -43,6 +43,7 @@ td.name input{margin:3px 0 0;flex:none}td.mid{text-align:center}
 tr.off td:not(.name){opacity:.4}
 col.n{width:84px}col.g{width:48px}
 input[type=number],input[type=text]{width:100%;font:inherit;font-variant-numeric:tabular-nums;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:3px;padding:3px 6px;appearance:textfield}
+select{width:100%;font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:3px;padding:5px 6px}
 input::-webkit-inner-spin-button{display:none}
 input[type=checkbox]{accent-color:var(--copper)}
 input.need,input:invalid{border-color:var(--fail)}
@@ -99,6 +100,9 @@ dialog form{display:flex;justify-content:flex-end;gap:8px}
     <p class="hint">For signals whose net class does not name a target. Use * for any letters: USB* covers every signal that starts with USB.</p>
     <p class="hint" id="assumed"></p>
     <div></div><button id="addtarget">Add a target</button><datalist id="signals"></datalist></details>
+   <details id="d-factory"><summary>Board factory</summary>
+    <p class="hint">See whether the board still passes with the layers a factory really uses. They replace the board's own layers in every check.</p>
+    <select id="factory" aria-label="Whose layers to use"></select><p class="hint" id="factoryhint"></p><div></div></details>
    <details id="limits"><summary>Signal limits</summary>
     <label><span>Impedance error allowed (%)</span><input type="number" min="0" step="any" required data-limit="tolerance"></label>
     <label><span>Mismatch allowed within a pair (ps)</span><input type="number" min="0" step="any" required data-limit="skew"></label>
@@ -251,6 +255,8 @@ function drawForm() {
   $("#ownrules").hidden = !board.rules.length;
   $("#ownrules span").textContent = `Use the board's own length limits (${board.rules.map(r => `${r} mm`).join(", ")})`;
   drawTargets();
+  $("#d-factory").open = false;
+  drawFactory();
 }
 
 function drawTargets() {
@@ -265,6 +271,35 @@ function drawTargets() {
     remove.onclick = () => { board.targets = board.targets.filter(t => t !== target); drawTargets(); changed(); };
     return [cell(name), cell(ohms), cell(remove)];
   })] : []);
+}
+
+// What the check gets: nothing for the board's own layers, a profile's name, or typed layers.
+function drawFactory() {
+  const pick = $("#factory"), changed = () => { $("#state").textContent = "Changed since the last check"; };
+  const chosen = board.factory, typed = !!chosen?.layers;
+  pick.replaceChildren(el("option", {value: "own", textContent: "The board's own layers"}),
+    ...board.factories.map(f => el("option", {value: f.name, textContent: f.name})), el("option", {value: "typed", textContent: "Another factory: type the layers in"}));
+  pick.value = typed ? "typed" : chosen?.name || "own";
+  if (!pick.value) { board.factory = null; pick.value = "own"; }  // the board has other layers than when it was chosen
+  const layers = typed ? chosen.layers : board.factories.find(f => f.name === chosen?.name)?.layers || board.layers;
+  pick.onchange = () => {
+    board.factory = pick.value === "own" ? null : pick.value === "typed" ? {layers: layers.map(l => [...l])} : {name: pick.value};
+    drawFactory(); changed();
+  };
+  $("#factoryhint").textContent = typed ? "Your factory gives these numbers. Thickness of insulation is after pressing."
+    : board.factories.length ? "" : `No profile has ${board.copper.length} copper layers, but you can type the layers in.`;
+  if (chosen) $("#d-factory").open = true;
+  let copper = 0;
+  $("#d-factory div").replaceChildren(table(["Layer", "Thickness (mm)", "Dielectric constant"], ["", "n", "n"], layers, layer => {
+    const name = layer[0] || board.copper[copper++];
+    const field = (i, label, min) => {
+      if (!typed) return cell(shown(layer[i], 1));
+      const input = el("input", {type: "number", step: "any", min, required: true, value: shown(layer[i], 1), ariaLabel: `${name} ${label}`});
+      input.addEventListener("input", () => { layer[i] = input.value === "" ? null : Number(input.value); changed(); });
+      return cell(input);
+    };
+    return [cell(name), field(1, "thickness in mm", "0.001"), layer[0] ? field(2, "dielectric constant", "1") : cell()];
+  }));
 }
 
 function drawProblems(problems) {
@@ -356,7 +391,7 @@ async function check() {
   document.querySelectorAll("[data-limit]").forEach(i => { limits[i.dataset.limit] = i.type === "checkbox" ? i.checked : Number(i.value); });
   const frame = $("#report"), top = frame.contentDocument?.scrollingElement?.scrollTop || 0;
   frame.classList.add("old");
-  const done = await busy("Checking the board", () => api().check(board.rows, board.extra, limits, board.targets));
+  const done = await busy("Checking the board", () => api().check(board.rows, board.extra, limits, board.targets, board.factory));
   frame.classList.remove("old");
   if (!done) return;
   if (done.error) return void ask("The checks did not finish", done.error, ["Close"], done.detail);
@@ -381,7 +416,11 @@ async function save() {
 }
 
 async function saveReport() {
-  const done = await busy("", () => api().save_report());
+  const kinds = ["html", "xlsx", "pdf"];
+  const picked = await ask("Save the report", "PDF is best for sending and printing. A spreadsheet has every table on a sheet of its own. A web page keeps the details you see when you point at a track.",
+    ["Cancel", "Web page", "Spreadsheet", "PDF"]);
+  if (picked < 1) return;
+  const done = await busy("Saving the report", () => api().save_report(kinds[picked - 1]));
   if (!done) return;
   if (done.error) return void ask("The report was not saved", done.error, ["Close"], done.detail);
   if (done.file) $("#state").textContent = `Report saved as ${done.file.split(/[\\/]/).pop()}`;

@@ -1,12 +1,15 @@
 import json
 import shutil
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from sipi.app import Api, missing_values
 from sipi.kicad import BoardError, read_board
 from sipi.power import read_setup
+from sipi.share import find_browser
 
 SAMPLE = next((Path(__file__).parent.parent / "examples" / "hdmi-mipi-bridge").glob("*.kicad_pcb"))
 
@@ -132,3 +135,37 @@ def test_accepting_and_comparing(api, board, tmp_path):
     api.compare_with("")
     third = api.check(opened["rows"], opened["extra"], LIMITS)
     assert third["problems"] == first["problems"] and "Changes since" not in third["report"]
+
+
+def test_factory_layers_are_used_remembered_and_dropped(api, board):
+    opened = api.open_board(str(board))
+    opened["rows"]["loads"] = []
+    names = [f["name"] for f in opened["factories"]]
+    assert "JLCPCB 4 layers, JLC04161H-3313" in names and not any("6 layers" in n for n in names) and opened["factory"] is None
+
+    def failing(factory):
+        done = api.check(opened["rows"], opened["extra"], LIMITS, (), factory)
+        return {p["where"] for p in done["problems"] if p["check"] == "Impedance"}, done["report"]
+    own, _ = failing(None)
+    built, report = failing({"name": "JLCPCB 4 layers, JLC04161H-3313"})
+    assert "CSI1_D1" in own - built and "Built with JLCPCB" in report
+    assert api.open_board(str(board))["factory"] == {"name": "JLCPCB 4 layers, JLC04161H-3313"}
+    same, report = failing({"layers": [list(layer) for layer in opened["layers"]]})
+    assert same == own and "the layers you typed in" in report
+    assert "needs a thickness" in api.check(opened["rows"], opened["extra"], LIMITS, (), {"layers": [["", None, None]] + opened["layers"][1:]})["error"]
+    failing(None)
+    assert api.open_board(str(board))["factory"] is None
+
+
+@pytest.mark.parametrize("kind, start", [("html", b"<!DOCTYPE"), ("xlsx", b"PK"), ("pdf", b"%PDF-")])
+def test_report_is_saved_in_each_form(api, board, tmp_path, monkeypatch, kind, start):
+    if kind == "pdf" and not find_browser():
+        pytest.skip("needs Edge or Chrome")
+    target = tmp_path / f"saved.{kind}"
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(SAVE=1)))
+    api._window = SimpleNamespace(create_file_dialog=lambda *a, **k: [str(target)], confirm_close=False)
+    opened = api.open_board(str(board))
+    opened["rows"]["loads"] = []
+    api.check(opened["rows"], opened["extra"], LIMITS)
+    assert api.save_report(kind) == {"file": str(target)}
+    assert target.read_bytes().startswith(start)

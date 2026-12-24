@@ -5,12 +5,14 @@ import sys
 from pathlib import Path
 
 from .altium import open_board
+from .factories import FACTORIES, FactoryError, apply_factory, compare_layers, find_factory
 from .kicad import BoardError
 from .marks import write_marks
 from .power import PowerFileError, check_power, read_setup, template
-from .report import html_report, text_report
+from .report import about, html_report, report_tables, text_report
 from .review import (CHECKS, AcceptedFileError, accept, accepted_file, check_older, compare,
                      find_problems, read_accepted, review)
+from .share import ShareError, write_pdf, write_spreadsheet
 from .signal import Limits, check_signals
 
 
@@ -36,6 +38,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="sipi", description="Check the fast signals and the power rails on a circuit board.")
     parser.add_argument("board", type=Path, help="a KiCad .kicad_pcb file or an Altium .PcbDoc file")
     parser.add_argument("--html", type=Path, metavar="FILE", help="also write a web page report")
+    parser.add_argument("--pdf", type=Path, metavar="FILE", help="also save the report as PDF, which needs Edge or Chrome")
+    parser.add_argument("--xlsx", type=Path, metavar="FILE", help="also save every table in a spreadsheet file")
     parser.add_argument("--tolerance", type=float, default=Limits.tolerance, metavar="PERCENT",
                         help="allowed impedance error (default %(default)g)")
     parser.add_argument("--impedance", type=_target, action="append", default=[], metavar="SIGNAL=OHMS",
@@ -70,6 +74,8 @@ def main(argv=None):
                              "back. Checks: " + ", ".join(CHECKS))
     parser.add_argument("--accepted", type=Path, metavar="FILE",
                         help="list of accepted problems (default: the board's name with .accepted.json)")
+    parser.add_argument("--factory", metavar="NAME",
+                        help="check the board with this factory's layers. Names: " + "; ".join(f.name for f in FACTORIES))
     parser.add_argument("--marks", type=Path, metavar="FILE",
                         help="also write where the open problems are, which the KiCad button uses")
     parser.add_argument("--kicad-cli", metavar="FILE",
@@ -88,6 +94,9 @@ def main(argv=None):
                 file.write(template(board) + "\n")
             print(f"Power file written to {args.power_template}. Fill in the currents, then run the checks again.")
             return 0
+        factory = args.factory and find_factory(args.factory)
+        if factory:
+            own, board = check_signals(board, limits, args.impedance), apply_factory(board, factory)
         results = check_signals(board, limits, args.impedance)
         power_file = args.power or args.board.with_suffix(".power.json")
         power = check_power(board, read_setup(power_file, board)) if args.power or power_file.exists() else []
@@ -100,16 +109,28 @@ def main(argv=None):
             accept(accepted, problem, reason.strip() or None)
         checked = results, power
         results, power, reviewed = review(results, limits, power, read_accepted(accepted))
+        if factory:
+            reviewed.layers = compare_layers(factory, own, results)
         if args.compare:
-            older, reviewed.older_note = check_older(open_board(args.compare, args.kicad_cli), limits, args.impedance,
+            older = open_board(args.compare, args.kicad_cli)
+            if factory and factory.copper_count == len(older.copper_layers):
+                older = apply_factory(older, factory)
+            older, reviewed.older_note = check_older(older, limits, args.impedance,
                                                      [power_file, args.compare.with_suffix(".power.json")] if power else [])
             reviewed.older = args.compare.name
             reviewed.changes, reviewed.unchanged = compare(older, checked, limits)
+        if args.html or args.pdf:
+            page = html_report(board, args.board.name, results, limits, power, reviewed)
         if args.html:
-            args.html.write_text(html_report(board, args.board.name, results, limits, power, reviewed), encoding="utf-8")
+            args.html.write_text(page, encoding="utf-8")
+        if args.pdf:
+            write_pdf(args.pdf, page)
+        if args.xlsx:
+            write_spreadsheet(args.xlsx, board.title, about(board, args.board.name),
+                              report_tables(board, results, limits, power, reviewed))
         if args.marks:
             write_marks(args.marks, args.board.name, board, results, reviewed)
-    except (AcceptedFileError, BoardError, PowerFileError, OSError) as error:
+    except (AcceptedFileError, BoardError, FactoryError, PowerFileError, ShareError, OSError) as error:
         print(f"sipi: {error}", file=sys.stderr)
         return 2
     print(text_report(board, results, limits, power, reviewed))
@@ -117,6 +138,6 @@ def main(argv=None):
         print("\nSome signals have no target impedance. Give one with --impedance, such as --impedance 'USB*=90'.")
     if not power:
         print("\nPower was not checked. Use --power-template to make the file it needs.")
-    if args.html:
-        print(f"\nReport written to {args.html}")
+    for file in filter(None, (args.html, args.pdf, args.xlsx)):
+        print(f"\nReport written to {file}")
     return 1 if any(r.status == "fail" for r in [*results, *power, *getattr(power, "currents", ())]) else 0
