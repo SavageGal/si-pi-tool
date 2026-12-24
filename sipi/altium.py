@@ -58,7 +58,9 @@ def read_altium(path, kicad_cli=None):
         ]
         classes = _records(file, "Classes6")
         restore_net_classes(board, classes)
-        read_length_rules(board, _records(file, "Rules6", "<HI"), classes)
+        rules = _records(file, "Rules6", "<HI")
+        read_length_rules(board, rules, classes)
+        read_size_rules(board, rules, classes)
         board.origin = _origin(board, settings, _records(file, "Components6"))
     if board.origin:
         board.program = "Altium"
@@ -237,6 +239,26 @@ def read_length_rules(board, rules, classes):
             board.length_limits.setdefault(net, round(limit, 4))
     if unread:
         board.warnings.append(f"These Altium length rules could not be read, so check their pairs in Altium: {', '.join(unread)}.")
+
+
+def read_size_rules(board, rules, classes):
+    """The widths and gaps that the board's own rules allow for each pair.
+
+    They only colour suggestions, so a rule that cannot be read is passed over.
+    """
+    pairs = {name: nets for name, *nets in board.pairs}
+    rules = [r for r in rules if r.get("RULEKIND") == "DiffPairsRouting" and r.get("ENABLED") == "TRUE"]
+    layers = board.copper_layers
+    for rule in sorted(rules, key=lambda r: int(r.get("PRIORITY") or 0)):
+        nets = _scope(rule.get("SCOPE1EXPRESSION", ""), pairs, classes) or ()
+        for i, layer in enumerate(layers):
+            name = "TOPLAYER" if i == 0 else "BOTTOMLAYER" if i == len(layers) - 1 else f"MIDLAYER{i}"
+            sizes = {"width": (_length(rule.get(f"{name}_MINWIDTH")), _length(rule.get(f"{name}_MAXWIDTH"))),
+                     "gap": (_length(rule.get(f"{name}_MINGAP") or rule.get("MINLIMIT")),
+                             _length(rule.get(f"{name}_MAXGAP") or rule.get("MAXLIMIT")))}
+            sizes = {k: v for k, v in sizes.items() if None not in v}
+            for net in nets:
+                board.size_limits.setdefault((net, layer), sizes)
 
 
 def _scope(expression, pairs, classes):

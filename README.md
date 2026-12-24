@@ -75,6 +75,15 @@ Impedance comes from a 2D field solver that uses the board's own stackup, solder
 copper. On 492 published reference cross-sections (kisi's `validation/cst_xs`), it was within 1.3% of
 CST Studio Suite for 90% of them, with a median difference of 0.6%.
 
+Where impedance misses its target, the report suggests a track width or a gap that reaches it on each layer, solved with
+the same field solver. For an Altium board it also says when a suggestion is outside the board's own width and gap
+rules. Where crosstalk is too high, it gives the clear space that would meet the limit.
+
+"After factory" is the range of impedance if track widths come out up to 20% and the insulation up to 10% off, as
+manufacturers such as [JLCPCB](https://jlcpcb.com/capabilities/pcb-capabilities) (tracks) and
+[MADPCB](https://madpcb.com/tolerances/) (insulation) state. It does not change the result, but a note says when a
+signal that passes could leave its tolerance. `--width-variation` and `--height-variation` set your factory's values.
+
 Crosstalk covers tracks on the same layer, up to 1 mm away. It takes every neighbour that is not a supply to switch as
 fast as the fastest signal on the board (5 Gb/s unless you say otherwise, with a rise time of a third of a bit), and
 both ends of every track to be terminated. So a slow neighbour gives less than the report says, and a neighbour with a

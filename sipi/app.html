@@ -99,6 +99,8 @@ dialog form{display:flex;justify-content:flex-end;gap:8px}
     <label><span>Fastest signal on the board (Gb/s)</span><input type="number" min="0.001" step="any" required data-limit="data_rate"></label>
     <label><span>Crosstalk allowed (% of the neighbours' voltage)</span><input type="number" min="0" step="any" required data-limit="crosstalk"></label>
     <label><span>Distance allowed to a via for the return current (mm)</span><input type="number" min="0" step="any" required data-limit="return_via"></label>
+    <label><span>Factory variation in track width (%)</span><input type="number" min="0" max="90" step="any" required data-limit="width_variation"></label>
+    <label><span>Factory variation in insulation (%)</span><input type="number" min="0" max="90" step="any" required data-limit="height_variation"></label>
     <label><span>Assume typical targets from names such as USB</span><input type="checkbox" data-limit="typical_targets"></label>
     <label id="ownrules"><span></span><input type="checkbox" data-limit="board_rules"></label>
    </details>

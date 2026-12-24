@@ -19,6 +19,7 @@ from scipy.spatial import cKDTree
 from .analysis import find_pairs, is_ground, quiet_nets
 from .crosstalk import Noise, coupling, rounded, run_neighbours
 from .fieldsolver import CrossSection, solve
+from .fixes import Fix, clear_space, factory_range, impedance_fixes
 from .geometry import CopperAreas, chords, crossings
 from .interfaces import interface_of
 from .vias import ViaProblem, check_vias
@@ -44,6 +45,8 @@ class Limits:
     crosstalk: float = 5.0  # percent of the neighbour's voltage
     data_rate: float = 5.0  # gigabits per second, the fastest signal on the board
     return_via: float = 5.0  # millimetres from a signal's via to one for its return current
+    width_variation: float = 20.0  # percent either way, from the factory
+    height_variation: float = 10.0  # percent either way, for the insulation between copper
 
     @property
     def rise(self):
@@ -88,7 +91,11 @@ class SignalResult:
     impedance_note: str = ""
     width: Optional[float] = None  # where the impedance is the median, mm
     gap: Optional[float] = None
+    fixes: List[Fix] = field(default_factory=list)
+    factory_low: Optional[float] = None  # impedance at the ends of the factory's variation
+    factory_high: Optional[float] = None
     mismatch: Optional[float] = None  # mm
+    shorter: str = ""  # the net to lengthen
     skew: Optional[float] = None  # ps
     skew_note: str = ""
     length_limit: Optional[float] = None  # mm, when the board has its own rule
@@ -96,6 +103,7 @@ class SignalResult:
     power_reference: Dict[str, float] = field(default_factory=dict)  # net: mm
     crosstalk: Optional[float] = None  # percent of a neighbour's voltage, from the strongest two together
     crosstalk_from: List[Tuple[str, float]] = field(default_factory=list)  # neighbour, mm alongside
+    clear_space: Optional[float] = None  # mm to neighbours that would meet the crosstalk limit
     layer_changes: int = 0
     stub: Optional[float] = None  # mm, the longest unused via
     via_problems: List[ViaProblem] = field(default_factory=list)
@@ -219,6 +227,7 @@ class _Checker:
         delay = self._impedance(result, nets)
         if pair:
             result.mismatch = pair.mismatch
+            result.shorter = min((pair.positive, pair.negative), key=lambda n: n.length).net
             if delay:
                 result.skew = pair.mismatch * delay
             if self.limits.board_rules:
@@ -252,7 +261,7 @@ class _Checker:
             return None
         values, lengths, delays, shapes, unreferenced = [], [], [], [], 0.0
         sections = self._sections(nets)
-        for section, length in sections.items():
+        for (layer, section), length in sections.items():
             try:
                 line = solve(section)
             except ValueError:
@@ -263,7 +272,7 @@ class _Checker:
             values.append(line.impedance * (2 if apart else 1))
             lengths.append(length)
             delays.append(line.delay)
-            shapes.append(section)
+            shapes.append((layer, section))
         if not values:
             result.impedance_note = "no plane or ground copper near the track"
             return None
@@ -273,7 +282,10 @@ class _Checker:
 
         low, middle, high = (min(np.searchsorted(cumulative, s), len(z) - 1) for s in (0.05, 0.5, 0.95))
         result.impedance, result.low, result.high = float(z[middle]), float(z[low]), float(z[high])
-        typical = shapes[order[middle]]
+        _, typical = shapes[order[middle]]
+        apart = len(nets) == 2 and typical.gap is None
+        ends = factory_range(typical, self.limits.width_variation, self.limits.height_variation)
+        result.factory_low, result.factory_high = (e * (2 if apart else 1) for e in ends)
         result.width, result.gap = typical.width, typical.gap
         if result.target:
             share = self.limits.tolerance / 100
@@ -281,12 +293,30 @@ class _Checker:
             inside = (z >= least) & (z <= most)
             result.within = float(w[inside].sum() / (w.sum() + unreferenced))
             result.impedance_status = "pass" if least <= result.impedance <= most else "fail"
+            if result.impedance_status == "fail":
+                self._fix_impedance(result, nets, list(zip(shapes, values, lengths)), least, most)
         else:
             result.impedance_note = "no target was given"
         return float(np.average(delays, weights=lengths))
 
+    def _fix_impedance(self, result, nets, pieces, least, most):
+        """Suggest a size for each layer whose middle impedance misses the target."""
+        for layer in self.board.copper_layers:
+            here = sorted(((value, length, section) for (c, section), value, length in pieces if c == layer),
+                          key=lambda h: h[0])
+            total = sum(h[1] for h in here)
+            if total < 0.1 * sum(p[2] for p in pieces):
+                continue
+            middle = np.searchsorted(np.cumsum([h[1] for h in here]), total / 2)
+            value, _, section = here[min(middle, len(here) - 1)]
+            if least <= value <= most:
+                continue
+            ohms = result.target if value < least else result.target_high or result.target
+            result.fixes += impedance_fixes(layer, section, ohms, len(nets) == 2 and section.gap is None,
+                                            self.board.size_limits.get((nets[0], layer)))
+
     def _sections(self, nets):
-        """Length of the first net's track with each distinct cross-section."""
+        """Length of the first net's track on each layer with each distinct cross-section."""
         sections = defaultdict(float)
         for layer in self.board.copper_layers:
             own = chords(self.tracks[nets[0], layer])
@@ -304,12 +334,13 @@ class _Checker:
                 gaps = self._gaps(chord, positions, partner, beside)
                 for i in range(count):
                     key = self.stack.section(layer, chord[4], *gaps[i][:4], *(p[done + i] for p in planes))
-                    sections[key] += weights[done + i]
+                    sections[layer, key] += weights[done + i]
                 done += count
         return sections
 
     def _crosstalk(self, result, nets, delay):
         noise = Noise()
+        beside_what = defaultdict(float)  # by neighbour and shape: mm
         for layer in self.board.copper_layers:
             own = chords(self.tracks[nets[0], layer])
             if not len(own):
@@ -333,13 +364,21 @@ class _Checker:
                     if not section.plane_below and not section.plane_above:
                         continue  # reported as a missing plane
                     for net, distance, width, between, other in beside[i]:
-                        near, far = coupling(section, rounded(distance), round(width, 3), rounded(between),
-                                             None if other is None else round(float(other), 3))
+                        shape = round(width, 3), rounded(between), None if other is None else round(float(other), 3)
+                        beside_what[self.names.get(net, net), section, shape] += weights[sample]
+                        near, far = coupling(section, rounded(distance), *shape)
                         noise.add(self.names.get(net, net), weights[sample], near, far)
         strongest = noise.worst(self.limits.rise, delay)[:2]
         result.crosstalk = 100 * sum(share for share, _, _ in strongest)
         result.crosstalk_from = [(name, length) for _, name, length in strongest]
         result.crosstalk_status = "pass" if round(result.crosstalk, 1) <= self.limits.crosstalk else "fail"
+        if result.crosstalk_status == "fail":
+            # Half of the limit for each of the two, in the shape that most of each run has.
+            needed = []
+            for _, name, length in strongest:
+                _, section, shape = max((k for k in beside_what if k[0] == name), key=beside_what.get)
+                needed.append(clear_space(section, shape, length, self.limits.crosstalk / 200, self.limits.rise, delay))
+            result.clear_space = None if None in needed else max(needed)
 
     @staticmethod
     def _gaps(chord, positions, partner, beside):

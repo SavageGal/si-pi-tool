@@ -25,26 +25,48 @@ def problems(results, limits):
         if r.impedance_status == "fail":
             shape = f"{r.width:g} mm wide" + (f", {r.gap:g} mm apart" if r.gap else "")
             text = (f"Typical impedance is {r.impedance:.0f} ohm. The target is {r.target_text} ohm"
-                    f"{f', typical for {r.interface}' if r.interface else ''}, plus or minus {limits.tolerance:g}%. The track there is {shape}.")
+                    f"{f', typical for {r.interface}' if r.interface else ''}, plus or minus {limits.tolerance:g}%. The track there is {shape}.{_ways(r)}")
             found.setdefault(text, []).append(r.name)
         if r.skew_status == "fail":
             time = "" if r.skew is None else f", or {r.skew:.1f} ps"
             limit = f"{limits.skew:g} ps" if r.length_limit is None else f"{r.length_limit:g} mm, from the board's own rules"
-            found.setdefault(f"The two sides differ by {r.mismatch:.2f} mm{time}. The limit is {limit}.", []).append(r.name)
+            found.setdefault(f"The two sides differ by {r.mismatch:.2f} mm{time}. The limit is {limit}. "
+                             f"Lengthen {r.shorter} to match.", []).append(r.name)
         for b in r.breaks:
             found.setdefault(f"{b.text[0].upper()}{b.text[1:]}.", []).append(r.name)
         if r.crosstalk_status == "fail":
             beside = " and ".join(f"{name} ({length:.1f} mm alongside)" for name, length in r.crosstalk_from)
             found.setdefault(f"Crosstalk can reach {r.crosstalk:.1f}% of the neighbours' voltage, from {beside}. The limit is "
-                             f"{limits.crosstalk:g}%. More space between them or a shorter run side by side lowers it.",
+                             f"{limits.crosstalk:g}%. {_more_space(r)}",
                              []).append(r.name)
         for v in r.via_problems:
             found.setdefault(f"{v.text}.", []).append(r.name)
     return [(", ".join(names), text) for text, names in found.items()]
 
 
-def _notes(results):
+def _ways(r):
+    """Changes that would reach the target impedance, layer by layer."""
+    ways = {}
+    for fix in r.fixes:
+        ways.setdefault(fix.layer, []).append(fix)
+    return "".join(f" To reach about {sum(f.impedance for f in fixes) / len(fixes):.0f} ohm on {layer}, use "
+                   f"{', or '.join(f.text for f in fixes)}." for layer, fixes in ways.items())
+
+
+def _more_space(r):
+    if r.clear_space is None:
+        return "More space between them or a shorter run side by side lowers it."
+    return (f"Keeping {r.clear_space:g} mm clear beside this signal would meet it. "
+            "So can a shorter run side by side.")
+
+
+def _notes(results, limits):
     for r in results:
+        if r.target and r.impedance_status == "pass":
+            share = limits.tolerance / 100
+            if (r.factory_low < r.target * (1 - share) or r.factory_high > (r.target_high or r.target) * (1 + share)):
+                yield r.name, ("impedance passes as drawn, but the factory's usual variation can move it out of tolerance. "
+                               "Ask the factory for controlled impedance")
         for note in (r.impedance_note and f"impedance: {r.impedance_note}", r.skew_note and f"length: {r.skew_note}"):
             if note:
                 yield r.name, note
@@ -68,6 +90,8 @@ def _signal_table(results, limits):
     routed = [r for r in results if r.routed]
     note = (f"Impedance passes within {limits.tolerance:g}% of the target. It is the middle value "
             "along the track, and the range leaves out the extreme 5% at each end. "
+            f"After the factory it is the middle value with track widths up to {limits.width_variation:g}% and insulation up to "
+            f"{limits.height_variation:g}% off, which is usual without controlled impedance. "
             f"Lengths pass within {limits.skew:g} ps, or within the board's own rule where it has one. Planes pass if no more than {limits.plane_gap:g} mm "
             "of track lacks one and no split is crossed. "
             f"Crosstalk passes up to {limits.crosstalk:g}% of the neighbours' voltage, from the strongest two together, if "
@@ -78,10 +102,11 @@ def _signal_table(results, limits):
     if len(routed) < len(results):
         note += f" {len(results) - len(routed)} without track on every net are left out."
     return ("Signal checks", note,
-            ["Signal", "Result", "Target (ohm)", "Impedance (ohm)", "Range (ohm)", "Length in tolerance",
+            ["Signal", "Result", "Target (ohm)", "Impedance (ohm)", "Range (ohm)", "After factory (ohm)", "Length in tolerance",
              "Mismatch (ps)", "Plane breaks", "Crosstalk (%)", "Layer changes", "Via problems"],
             [[r.name, r.status, r.target_text + ("*" if r.interface else ""), _dash(r.impedance, 0),
-              "-" if r.low is None else f"{r.low:.0f} to {r.high:.0f}", share(r), _dash(r.skew, 2),
+              "-" if r.low is None else f"{r.low:.0f} to {r.high:.0f}",
+              "-" if r.factory_low is None else f"{r.factory_low:.0f} to {r.factory_high:.0f}", share(r), _dash(r.skew, 2),
               "-" if r.plane_status == "not checked" else str(len(r.breaks)), _dash(r.crosstalk, 1),
               *(("-", "-") if r.via_status == "not checked" else (str(r.layer_changes), str(len(r.via_problems))))]
              for r in routed])
@@ -149,7 +174,7 @@ def _tables(board, results, limits, power):
                    for kind, note, status in (("voltage drop", r.drop_note, r.drop_status),
                                               ("capacitors", r.capacitor_note, r.capacitor_status))
                    if note and status != "fail"]
-    for name, note in [*_notes(results), *power_notes]:
+    for name, note in [*_notes(results, limits), *power_notes]:
         grouped.setdefault(note, []).append(name)
     if grouped:
         yield "Notes", "", ["Where", "Note"], [[", ".join(v), k[0].upper() + k[1:] + "."] for k, v in grouped.items()]

@@ -10,7 +10,7 @@ from sipi.power import read_setup
 
 SAMPLE = next((Path(__file__).parent.parent / "examples" / "hdmi-mipi-bridge").glob("*.kicad_pcb"))
 
-LIMITS = {"tolerance": 10, "skew": 2, "plane_gap": 0.5, "crosstalk": 5, "data_rate": 5, "return_via": 5}
+LIMITS = {"tolerance": 10, "skew": 2, "plane_gap": 0.5, "crosstalk": 5, "data_rate": 5, "return_via": 5, "width_variation": 20, "height_variation": 10}
 
 
 @pytest.fixture

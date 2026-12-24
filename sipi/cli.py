@@ -48,6 +48,10 @@ def main(argv=None):
                         help="allowed crosstalk, as a share of the neighbours' voltage (default %(default)g)")
     parser.add_argument("--max-return-via", type=float, default=Limits.return_via, metavar="MM",
                         help="allowed distance from a signal's via to one for its return current (default %(default)g)")
+    parser.add_argument("--width-variation", type=float, default=Limits.width_variation, metavar="PERCENT",
+                        help="how far the factory's track widths can be off (default %(default)g)")
+    parser.add_argument("--height-variation", type=float, default=Limits.height_variation, metavar="PERCENT",
+                        help="how far the thickness of the insulation can be off (default %(default)g)")
     parser.add_argument("--no-typical-targets", action="store_true",
                         help="do not assume a target from names such as USB or HDMI")
     parser.add_argument("--ignore-board-rules", action="store_true",
@@ -63,7 +67,8 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding="utf-8")  # Windows would use its own encoding for files and pipes
     limits = Limits(args.tolerance, args.max_skew, args.max_plane_gap,
                     not args.no_typical_targets, not args.ignore_board_rules,
-                    args.max_crosstalk, args.data_rate, args.max_return_via)
+                    args.max_crosstalk, args.data_rate, args.max_return_via,
+                    args.width_variation, args.height_variation)
     try:
         board = open_board(args.board, args.kicad_cli)
         if args.power_template:
