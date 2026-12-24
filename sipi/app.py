@@ -238,7 +238,7 @@ class Api:
             return {"where": problem.where, "check": problem.check, "amount": problem.amount, "reason": reason}
         return {"report": self._report, "note": note,
                 "problems": [row(p) for p in reviewed.problems] + [row(*a) for a in reviewed.accepted],
-                "failed": sum(r.status == "fail" for r in results) + sum(r.status == "fail" for r in power),
+                "failed": sum(r.status == "fail" for r in results) + sum(r.status == "fail" for r in [*power, *getattr(power, "currents", ())]),
                 "unknown": sum(r.amps is None for r in power)}
 
     @_guarded

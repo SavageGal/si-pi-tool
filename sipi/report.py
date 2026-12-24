@@ -1,10 +1,11 @@
 """Turn a board into a text summary or a self-contained web page."""
 
+import math
 from html import escape
 
 from .analysis import find_pairs, find_rails, ground_area
 from .model import arc_points
-from .power import BAND, FAR, KEPT, RIPPLE, STEP
+from .decoupling import BAND, FAR, KEPT, RIPPLE, SPAN, STEP
 from .review import Review, find_problems
 
 LENGTH_NOTE = ("Length is all the track on each net, including any branches. "
@@ -103,13 +104,25 @@ def _power_table(power):
 def _capacitor_table(power):
     low, high = (f / 1e6 for f in BAND)
     return ("Capacitors",
-            f"Impedance is the highest between {low:g} and {high:g} MHz from the capacitors on the net itself, with "
-            f"{100 * KEPT:.0f}% of their marked value and typical inductances, so read it as an estimate. The limit lets "
+            f"Impedance is the highest between {low:g} and {high:g} MHz from capacitors, planes, the regulator and what lies "
+            f"behind beads. Ceramic capacitors count for {100 * KEPT:.0f}% of their marked value, and inductances and the "
+            "regulator are typical ones, so read it as an estimate. The limit lets "
             f"{100 * STEP:.0f}% of the current switch at once for a {100 * RIPPLE:g}% change in voltage. "
             f"A capacitor must also be within {FAR:g} mm of every pin.",
             ["Part", "Net", "Result", "Capacitors", "Farthest pin (mm)", "Impedance (ohm)", "Limit (ohm)"],
             [[r.part, r.net, r.capacitor_status, ", ".join(r.capacitors) or "none", _dash(r.farthest_pin, 1),
               _dash(r.impedance, 2), _dash(r.target, 2)] for r in power])
+
+
+def _current_table(currents):
+    return ("Current in the copper",
+            "The place in each net that is closest to its limit, by the IPC-2221 formula for how warm copper gets. Vias count "
+            "as inner copper with 0.02 mm of plating. The formula is for long conductors, so it is careful about short "
+            "narrow parts. Chips without a current are not counted.",
+            ["Net", "Result", "Total (A)", "Busiest place", "Width or drill (mm)", "Current (A)", "Limit (A)"],
+            [[c.net, c.status, f"{c.amps:.2f}", f"{c.worst.kind}{f' on {c.worst.layer}' if c.worst.layer else ''} at "
+              f"({c.worst.shown[0]:.2f}, {c.worst.shown[1]:.2f})", f"{c.worst.width:.2f}", f"{c.worst.amps:.2f}",
+              f"{c.worst.allowed:.2f}"] for c in currents if c.worst])
 
 
 def _dash(value, digits):
@@ -129,8 +142,11 @@ def _tables(board, results, limits, power, review):
     yield _signal_table(results, limits)
     if power:
         yield _power_table(power)
+        if getattr(power, "currents", None):
+            yield _current_table(power.currents)
         yield _capacitor_table(power)
-    place = f"Positions are X, Y in millimetres, as {board.program} shows them." if any(r.breaks or r.via_problems for r in results) else ""
+    place = f"Positions are X, Y in millimetres, as {board.program} shows them." if any(r.breaks or r.via_problems for r in results) or any(
+        c.over for c in getattr(power, "currents", ())) else ""
     yield ("Problems", place,
            ["Where", "Problem"], [list(p) for p in _grouped(review.problems)])
     if review.accepted:
@@ -224,7 +240,56 @@ def text_report(board, results, limits, power=(), review=None):
     return "\n".join(lines)
 
 
-def _drawing(board, results):
+def _curves(power):
+    """A small chart for each supply pin group: impedance over frequency against the limit."""
+    shown, seen = [], set()
+    for r in power:
+        if r.curve and r.target and (r.part, r.net) not in seen:
+            seen.add((r.part, r.net))
+            shown.append(_curve(r))
+    if not shown:
+        return ""
+    return ("<h2>Supply impedance over frequency</h2><p>Lower is steadier. The dashed line is the limit, and only the shaded "
+            f"band from {BAND[0] / 1e6:g} to {BAND[1] / 1e6:g} MHz decides the result. The regulator rules below it, and the "
+            f'chip\'s own capacitors above.</p><div class="curves">{"".join(shown)}</div>')
+
+
+def _short(value):
+    return f"{float(f'{value:.2g}'):g}"
+
+
+def _curve(r):
+    width, height, left, bottom, top = 300, 170, 44, 22, 8
+    values = [z for _, z in r.curve] + [r.target]
+    low, high = math.floor(math.log10(min(values))), math.ceil(math.log10(max(values)))
+
+    def x(hertz):
+        return left + (width - left - 6) * math.log10(hertz / SPAN[0]) / math.log10(SPAN[1] / SPAN[0])
+
+    def y(ohms):
+        return top + (height - top - bottom) * (high - math.log10(ohms)) / (high - low)
+
+    def ohm_text(power_of_ten):
+        return f"{10.0 ** power_of_ten:g}" if power_of_ten >= 0 else f"{10.0 ** (power_of_ten + 3):g}m"
+
+    step = max(1, math.ceil((high - low) / 5))
+    grid = "".join(f'<path class="grid" d="M{left} {y(10.0 ** p):.1f}H{width - 6}"/><text x="{left - 5}" y="{y(10.0 ** p) + 4:.1f}" '
+                   f'text-anchor="end">{ohm_text(p)}</text>' for p in range(low, high + 1, step))
+    ticks = "".join(f'<text x="{x(f):.1f}" y="{height - 6}" text-anchor="{anchor}">{name}</text>' for f, name, anchor in (
+        (1e4, "10 kHz", "start"), (1e6, "1 MHz", "middle"), (1e8, "100 MHz", "end")))
+    line = "M" + "L".join(f"{x(f):.1f} {y(z):.1f}" for f, z in r.curve)
+    points = r.curve[::4]
+    hover = "".join(f'<rect class="hit" x="{x(f) - 3.2:.1f}" y="{top}" width="6.4" height="{height - top - bottom}"><title>'
+                    f"{f / 1e6:.3g} MHz: {z:.3g} ohm</title></rect>" for f, z in points)
+    name = escape(f"{r.part} on {r.net}")
+    words = escape(f"Impedance of {r.part} on {r.net}: at most {_short(r.impedance)} ohm from 1 to 20 MHz, limit {_short(r.target)} ohm")
+    return (f'<figure><figcaption>{name}<small>highest in the band {_short(r.impedance)} ohm, limit {_short(r.target)} ohm</small></figcaption>'
+            f'<svg role="img" aria-label="{words}" viewBox="0 0 {width} {height}">'
+            f'<rect class="band" x="{x(BAND[0]):.1f}" y="{top}" width="{x(BAND[1]) - x(BAND[0]):.1f}" height="{height - top - bottom}"/>'
+            f'{grid}{ticks}<path class="limit" d="M{left} {y(r.target):.1f}H{width - 6}"/><path class="line" d="{line}"/>{hover}</svg></figure>')
+
+
+def _drawing(board, results, power=()):
     bounds = board.bounds
     if bounds is None:
         return ""
@@ -244,6 +309,8 @@ def _drawing(board, results):
             plain.append(f'<path class="track" stroke-width="{t.width:g}" d="{line}"/>')
     marks = "".join(f'<circle class="mark" cx="{b.at[0]:.3f}" cy="{b.at[1]:.3f}" r="0.8">'
                     f"<title>{escape(b.text)}</title></circle>" for r in results for b in [*r.breaks, *r.via_problems])
+    marks += "".join(f'<circle class="mark" cx="{s.at[0]:.3f}" cy="{s.at[1]:.3f}" r="0.8"><title>{escape(s.text)}</title></circle>'
+                     for c in getattr(power, "currents", ()) for s in c.over)
     outline = "".join(f'<path class="edge" d="{path(p)}"/>' for p in board.outline)
     x0, y0, x1, y1 = bounds
     return (f'<svg role="img" aria-label="Board tracks, with checked signals highlighted" '
@@ -251,7 +318,7 @@ def _drawing(board, results):
             f'{outline}{"".join(plain)}{"".join(bright)}{marks}</svg>'
             '<p>All copper layers, seen from the top. Checked signals: <b class="fail">red fails</b>, '
             '<b class="pass">blue passes or was accepted</b>, <b class="open">purple could not be fully checked</b>. '
-            "Circles mark plane breaks and via problems. Hover over a track to see its net.</p>")
+            "Circles mark plane breaks, via problems and copper with too much current. Hover over a track to see its net.</p>")
 
 
 _STYLE = """
@@ -265,6 +332,11 @@ svg{display:block;width:100%;max-height:75vh;margin-top:20px}path{fill:none;stro
 .edge{stroke:var(--text);stroke-width:.2}.track{stroke:var(--track)}path.fail,.mark{stroke:var(--fail)}path.pass{stroke:var(--pass)}path.open{stroke:var(--open)}
 b.fail,td.fail{color:var(--fail)}b.pass{color:var(--pass)}b.open{color:var(--open)}td.fail{font-weight:600}
 .mark{fill:none;stroke-width:.25}td.words{white-space:normal;min-width:260px}
+.curves{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px 24px}figure{margin:0}
+figcaption{font-size:14px;font-weight:600;overflow-wrap:anywhere}figcaption small{display:block;font-weight:400;color:var(--soft)}
+.curves svg{margin-top:4px;max-height:none}.curves text{fill:var(--soft);font-size:11px}
+.grid{stroke:var(--line);stroke-width:1}.band{fill:var(--line);opacity:.35}.line{stroke:var(--pass);stroke-width:2}
+.limit{stroke:var(--text);stroke-width:1.5;stroke-dasharray:5 4}.hit{fill:transparent}
 .warn{color:var(--fail);font-weight:600}
 """
 
@@ -273,7 +345,7 @@ def html_report(board, source, results, limits, power=(), review=None):
     review = review or Review(find_problems(results, limits, power))
     parts = [f"<h1>{escape(board.title)}</h1>", f"<p>{escape(source)}: {escape(', '.join(_facts(board)))}</p>"]
     parts += [f'<p class="warn">{escape(w)}</p>' for w in _warnings(board)]
-    parts.append(_drawing(board, results))
+    parts.append(_drawing(board, results, power))
     for title, note, headings, rows in _tables(board, results, limits, power, review):
         parts.append(f"<h2>{escape(title)}</h2>")
         if not rows:
@@ -288,6 +360,8 @@ def html_report(board, source, results, limits, power=(), review=None):
         parts.append(f'<div class="wrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
         if note:
             parts.append(f"<p>{escape(note)}</p>")
+        if title == "Capacitors":
+            parts.append(_curves(power))
     return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{escape(board.title)}</title><style>{_STYLE}</style></head><body>"

@@ -108,12 +108,20 @@ The checks then use the file whenever it sits beside the board. For a switching 
 | Check | Passes when |
 |---|---|
 | Voltage drop | the worst pin gets at least `min_volts`, or 97% of the supply when none is given |
-| Capacitors | their impedance from 1 to 20 MHz lets half the current switch at once for a 5% voltage change, and every pin has one within 5 mm |
+| Current in the copper | no via, track or narrow part of a copper area warms by more than 20 °C, by the IPC-2221 formula |
+| Capacitors | the supply's impedance from 1 to 20 MHz lets half the current switch at once for a 5% voltage change, and every pin has a capacitor within 5 mm |
 
 The voltage drop solves the current through copper areas, tracks and vias on all layers, including beads and the
 ground return. Tests compare it with resistances worked out by hand. On 15 paths through real planes of the
-Titan board, a separate finite element solver (scikit-fem) agreed to about 2% on 14 and within 7% on the other. Capacitor impedance is an estimate: it uses
-typical inductances and 70% of the marked value, and it leaves out the planes and the regulator.
+Titan board, a separate finite element solver (scikit-fem) agreed to about 2% on 14 and within 7% on the other. The current check uses the same solution, so it knows how
+vias side by side really share the current. It counts vias as inner copper with 0.02 mm of plating, and `"rise_celsius"` in
+the power file changes the 20 °C. Where something carries too much, the report gives the width or the number of vias
+that would be enough.
+
+Supply impedance is an estimate, drawn from 10 kHz to 100 MHz for each chip. It covers capacitors, the capacitance between
+planes, beads and links with what lies behind them, and the regulator. Ceramic capacitors count for 70% of their marked
+value. The inductances, beads (1 µH beside 600 ohm) and regulators (10 milliohm, rising above 100 kHz) are typical ones,
+because a board file does not give them.
 
 The currents in the sample's power file come from datasheets, and its guesses are marked with `"estimate": true`.
 

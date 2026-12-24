@@ -9,27 +9,16 @@ import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import List, Optional
-
-import numpy as np
+from typing import List, Optional, Tuple
 
 from .analysis import find_rails, is_ground
-from .dcsolver import Network, layer_depths
+from .currents import busiest
+from .dcsolver import Network
+from .decoupling import check_capacitors, quantity
 
 MAX_DROP = 0.03  # share of the supply voltage, when no minimum is given
-RIPPLE = 0.05  # allowed share of the supply voltage
-STEP = 0.5  # share of the current that can switch suddenly
-BAND = (1e6, 20e6)  # Hz; regulators work below this and chips' own capacitors above
-FAR = 5.0  # mm from a supply pin to its nearest capacitor
-KEPT = 0.7  # share of a ceramic capacitor's marked value left in use
-ESR = 0.01  # ohm
-# Typical inductance of the capacitor itself, in nH, by imperial package size.
-ESL = {"0201": 0.3, "0402": 0.45, "0603": 0.6, "0805": 0.75, "1206": 1.0, "1210": 1.0}
-TRACK_NH = 0.6  # nH per mm between a capacitor and the pin
 _PASSIVE = re.compile(r"(?:R|C|L|FB|D|TP|J|P|X|H|SP|SW|N|F|JP|SJ|MH|FID)\d")
 _SERIES = re.compile(r"(?:R|L|FB|F|JP|SJ)\d")
-_PREFIX = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "": 1.0, "r": 1.0, "k": 1e3, "M": 1e6}
-
 
 class PowerFileError(ValueError):
     """The power file has a mistake that the user can fix."""
@@ -42,6 +31,7 @@ class PowerSetup:
     series: List[dict] = field(default_factory=list)  # part, ohms
     loads: List[dict] = field(default_factory=list)  # part, net, amps, min_volts, estimate, note
     copper_celsius: float = 40.0
+    rise_celsius: float = 20.0  # how much warmer the current may make the copper
 
 
 @dataclass
@@ -61,6 +51,8 @@ class LoadResult:
     capacitors: List[str] = field(default_factory=list)
     farthest_pin: Optional[float] = None  # mm to its nearest capacitor
     impedance: Optional[float] = None  # ohms, worst in the band
+    worst_hertz: Optional[float] = None  # where that is
+    curve: List[Tuple[float, float]] = field(default_factory=list)  # hertz, ohms
     target: Optional[float] = None
     capacitor_status: str = "not checked"
     capacitor_note: str = ""
@@ -73,16 +65,6 @@ class LoadResult:
         if "accepted" in found:
             return "accepted"
         return found.pop() if len(found) == 1 else "part checked"
-
-
-def quantity(text):
-    """The first electrical value in a part's value text: "4u7" is 4.7e-6."""
-    for word in re.split(r"[\s_/,;]+", text):
-        m = re.fullmatch(r"(\d+(?:\.\d+)?)([pnuµmkMR]?)(\d*)(?:F|H|R|Ohms?|Ω)?", word)
-        if m and (m[2] or m[0][-1] in "FHΩms"):
-            number = float(f"{m[1]}.{m[3]}") if m[3] else float(m[1])
-            return number * _PREFIX[m[2] if m[2] != "R" else "r"]
-    return None
 
 
 def read_setup(path, board):
@@ -174,13 +156,19 @@ def template(board):
 
 
 def check_power(board, setup):
-    heights = layer_depths(board)
     results = [LoadResult(item["part"], item["net"], item.get("amps"), bool(item.get("estimate")),
                           minimum=item.get("min_volts")) for item in setup.loads]
-    _voltage_drop(board, setup, results)
-    for r in results:
-        _capacitors(board, r, heights)
-    return results
+    currents = _voltage_drop(board, setup, results)
+    check_capacitors(board, setup, results)
+    return PowerResults(results, currents)
+
+
+class PowerResults(list):
+    """The result of each load, and in currents that of each net's copper."""
+
+    def __init__(self, loads=(), currents=()):
+        super().__init__(loads)
+        self.currents = list(currents)
 
 
 def _voltage_drop(board, setup, results):
@@ -246,7 +234,7 @@ def _voltage_drop(board, setup, results):
                 drawn[domain[reg["input"]]].append((reg["part"], reg["input"], taken))
                 returned[reg["part"]] += taken
 
-    rises, ground_note = _ground_rise(board, setup, returned)
+    rises, ground_note, flowing = _ground_rise(board, setup, returned)
     solved = {}
     for i, s in enumerate(supplies):
         members = [n for n, d in domain.items() if d == i]
@@ -282,6 +270,7 @@ def _voltage_drop(board, setup, results):
                         lost[there] = lost[net] + abs(float(volts[na] - volts[nb]))
                         todo.append(there)
         solved[i] = network, volts, lost
+        flowing.append((s["net"], amps[i], network, volts))
 
     for r in results:
         if r.amps is None:
@@ -311,6 +300,8 @@ def _voltage_drop(board, setup, results):
         r.drop_status = "pass" if r.volts >= r.minimum else "fail"
         if rise is None:
             r.drop_note = ground_note or "its ground connection was not found, so ground rise is left out"
+    return [busiest(board, net, total, network.flows(volts), setup.rise_celsius)
+            for net, total, network, volts in flowing if total]
 
 
 def _ground_rise(board, setup, returned):
@@ -321,7 +312,7 @@ def _ground_rise(board, setup, returned):
             count[p.net] += 1
     entry = {s["part"] for s in setup.sources}
     if not count or not entry:
-        return {}, "ground rise is left out because no source or ground net was found"
+        return {}, "ground rise is left out because no source or ground net was found", []
     ground = max(count, key=count.get)
     pads = defaultdict(list)
     for p in board.pads:
@@ -331,7 +322,7 @@ def _ground_rise(board, setup, returned):
     network.add_net(ground)
     held = {network.pad_node[id(p)]: 0.0 for part in entry for p in pads[part]}
     if not held:
-        return {}, "ground rise is left out because the source has no ground pin"
+        return {}, "ground rise is left out because the source has no ground pin", []
     currents = defaultdict(float)
     for part, a in returned.items():
         if part not in entry:
@@ -343,50 +334,5 @@ def _ground_rise(board, setup, returned):
         values = [float(volts[network.pad_node[id(p)]]) for p in pads[part]]
         if values and not any(map(math.isnan, values)):
             rises[part] = max(values)
-    return rises, ""
-
-
-def _capacitors(board, r, heights):
-    pins = [p for p in board.pads if p.footprint == r.part and p.net == r.net]
-    parts = {p.reference: p for p in board.parts}
-    by_part = defaultdict(list)
-    for p in board.pads:
-        by_part[p.footprint].append(p)
-    found, unknown = [], []
-    for part, pads in by_part.items():
-        if re.match(r"C\d", part) and any(p.net == r.net for p in pads) and any(is_ground(p.net) for p in pads):
-            farads = quantity(parts[part].value)
-            if not farads:
-                unknown.append(part)
-                continue
-            found.append((part, farads, next(p for p in pads if p.net == r.net)))
-    r.capacitors = [c[0] for c in found]
-    if unknown:
-        r.capacitor_note = f"the value of {', '.join(unknown)} could not be read"
-    if not found:
-        r.capacitor_note = r.capacitor_note or "no capacitor to ground on this net"
-        if not unknown:
-            r.capacitor_status = "fail"
-        return
-    r.farthest_pin = max(min(math.dist(p.at, c.at) for _, _, c in found) for p in pins)
-
-    outer = board.copper_layers[0], board.copper_layers[-1]
-    frequency = np.geomspace(*BAND, 60)
-    w = 2 * math.pi * frequency
-    admittance = 0
-    for part, farads, pad in found:
-        size = next((s for s in ESL if s in parts[part].package), "0402")
-        layers = board.copper_layers
-        side = pad.layers[0]
-        beside = layers[1] if side == outer[0] and len(layers) > 1 else layers[-2] if len(layers) > 1 else side
-        depth = abs(heights[side] - heights[beside])
-        near = min(math.dist(p.at, pad.at) for p in pins)
-        # The part, two vias down to the plane, and the way to the pin.
-        henries = (ESL[size] + 0.8 * depth + TRACK_NH * near) * 1e-9
-        admittance = admittance + 1 / (ESR + 1j * (w * henries - 1 / (w * farads * KEPT)))
-    r.impedance = float(np.abs(1 / admittance).max())
-    if not r.amps or not r.supply:
-        r.capacitor_note = r.capacitor_note or "no target without the current and the supply voltage"
-        return
-    r.target = RIPPLE * r.supply / (STEP * r.amps)
-    r.capacitor_status = "pass" if r.impedance <= r.target and r.farthest_pin <= FAR else "fail"
+    total = sum(-a for part, a in returned.items() if part in entry)
+    return rises, "", [(ground, total, network, volts)]

@@ -8,7 +8,7 @@ from .altium import open_board
 from .kicad import BoardError
 from .power import PowerFileError, check_power, read_setup, template
 from .report import html_report, text_report
-from .review import (POWER_CHECKS, SIGNAL_CHECKS, AcceptedFileError, accept, accepted_file, check_older, compare,
+from .review import (CHECKS, AcceptedFileError, accept, accepted_file, check_older, compare,
                      find_problems, read_accepted, review)
 from .signal import Limits, check_signals
 
@@ -66,7 +66,7 @@ def main(argv=None):
                         help="an older version of the board; the report then starts with what changed")
     parser.add_argument("--accept", nargs=3, action="append", default=[], metavar=("WHERE", "CHECK", "REASON"),
                         help="accept a problem, such as --accept USB Crosstalk 'short run'; an empty reason takes it "
-                             "back. Checks: " + ", ".join([*SIGNAL_CHECKS, *POWER_CHECKS]))
+                             "back. Checks: " + ", ".join(CHECKS))
     parser.add_argument("--accepted", type=Path, metavar="FILE",
                         help="list of accepted problems (default: the board's name with .accepted.json)")
     parser.add_argument("--kicad-cli", metavar="FILE",
@@ -114,4 +114,4 @@ def main(argv=None):
         print("\nPower was not checked. Use --power-template to make the file it needs.")
     if args.html:
         print(f"\nReport written to {args.html}")
-    return 1 if any(r.status == "fail" for r in [*results, *power]) else 0
+    return 1 if any(r.status == "fail" for r in [*results, *power, *getattr(power, "currents", ())]) else 0

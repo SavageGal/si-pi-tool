@@ -5,7 +5,8 @@ import json
 from dataclasses import dataclass, field
 from typing import List, Tuple
 
-from .power import FAR, PowerFileError, check_power, read_setup
+from .decoupling import FAR
+from .power import PowerFileError, PowerResults, check_power, read_setup
 from .signal import check_signals
 
 GROWN = 0.05  # an accepted problem comes back when it is this much worse, as a share
@@ -13,6 +14,8 @@ SAME = 0.02  # a smaller change than this, as a share, is no news
 SIGNAL_CHECKS = {"Impedance": "impedance_status", "Length mismatch": "skew_status", "Return plane": "plane_status",
                  "Crosstalk": "crosstalk_status", "Vias": "via_status"}
 POWER_CHECKS = {"Voltage drop": "drop_status", "Capacitors": "capacitor_status"}
+COPPER_CHECKS = {"Copper current": "current_status"}
+CHECKS = {**SIGNAL_CHECKS, **POWER_CHECKS, **COPPER_CHECKS}
 
 
 class AcceptedFileError(ValueError):
@@ -41,7 +44,9 @@ class Review:
 
 def find_problems(results, limits, power=()):
     """Every failed check, one entry for each signal or part."""
-    return [p for r in results for p in _signal_problems(r, limits)] + [p for r in power for p in _power_problems(r)]
+    return [p for r in results for p in _signal_problems(r, limits)] + [p for r in power for p in _power_problems(r)] + [
+        Problem(c.net, "Copper current", c.worst.amps / c.worst.allowed, f"{c.worst.amps:.2f} A in the busiest {c.worst.kind}",
+                [f"{spot.text}." for spot in c.over]) for c in getattr(power, "currents", ()) if c.current_status == "fail"]
 
 
 def _signal_problems(r, limits):
@@ -90,7 +95,7 @@ def _power_problems(r):
         if r.target is not None and r.impedance > r.target:
             sizes.append(r.impedance / r.target)
             amounts.append(f"{r.impedance:.2f} ohm")
-            texts.append(f"The capacitors reach {r.impedance:.2f} ohm. The limit for this current is {r.target:.2f} ohm.")
+            texts.append(f"The supply reaches {r.impedance:.2f} ohm at {r.worst_hertz / 1e6:.0f} MHz. The limit for this current is {r.target:.2f} ohm.")
         yield Problem(where, "Capacitors", max(sizes), ", ".join(amounts), texts)
 
 
@@ -126,7 +131,7 @@ def read_accepted(path):
         entries = json.loads(path.read_text(encoding="utf-8"))["accepted"]
         for e in entries:
             float(e["size"]), e["reason"].strip, e["where"].strip
-            if e["check"] not in {**SIGNAL_CHECKS, **POWER_CHECKS}:
+            if e["check"] not in CHECKS:
                 raise ValueError
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise AcceptedFileError(f"{path.name} is not a readable list of accepted problems") from error
@@ -148,15 +153,18 @@ def review(results, limits, power=(), accepted=()):
 
     The results given are left as they are.
     """
-    results, power = [copy.copy(r) for r in results], [copy.copy(r) for r in power]
+    results = [copy.copy(r) for r in results]
+    power = PowerResults(map(copy.copy, power), map(copy.copy, getattr(power, "currents", ())))
     reasons = {(e["where"], e["check"]): e for e in accepted}
     found = Review([])
-    by_name = {**{r.name: r for r in results}, **{f"{r.part} on {r.net}": r for r in power}}
+    owners = {**{(r.name, c): r for r in results for c in SIGNAL_CHECKS},
+              **{(f"{r.part} on {r.net}", c): r for r in power for c in POWER_CHECKS},
+              **{(r.net, c): r for r in power.currents for c in COPPER_CHECKS}}
     for problem in find_problems(results, limits, power):
         entry = reasons.pop((problem.where, problem.check), None)
         if entry and problem.size <= entry["size"] * (1 + GROWN) + 1e-6:
             found.accepted.append((problem, entry["reason"]))
-            setattr(by_name[problem.where], {**SIGNAL_CHECKS, **POWER_CHECKS}[problem.check], "accepted")
+            setattr(owners[problem.where, problem.check], CHECKS[problem.check], "accepted")
             continue
         if entry:
             problem.texts.append(f"This was accepted ({entry['reason']}), but it is worse now.")
@@ -171,6 +179,7 @@ def _states(results, power):
     found = {(r.name, check): getattr(r, name) if r.routed else "not checked"
              for r in results for check, name in SIGNAL_CHECKS.items()}
     found.update({(f"{r.part} on {r.net}", check): getattr(r, name) for r in power for check, name in POWER_CHECKS.items()})
+    found.update({(r.net, check): getattr(r, name) for r in getattr(power, "currents", ()) for check, name in COPPER_CHECKS.items()})
     return found
 
 

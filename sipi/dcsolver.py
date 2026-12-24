@@ -5,9 +5,11 @@ in open copper. Tracks become chains of resistors, and vias join the layers. Pad
 """
 
 import math
+from dataclasses import dataclass
+from typing import Tuple
 
 import numpy as np
-from scipy.ndimage import minimum_filter
+from scipy.ndimage import distance_transform_edt, maximum_filter, minimum_filter
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import splu
@@ -22,6 +24,19 @@ MAX_RASTER = 4_000_000  # smallest cells per layer of a net, before merging
 LEVELS = 5  # how often four cells may merge into one
 MARGIN = 3  # open blocks needed around a merged one; with 1, results move by about 2%
 TRACK_STEP = 0.2  # mm
+NARROW = 2.0  # mm; copper areas wider than this are not looked at for heating
+
+
+@dataclass
+class Flow:
+    """Current through one place in the copper."""
+
+    kind: str  # "via", "hole", "track" or "copper area"
+    at: Tuple[float, float]
+    layer: str  # empty for a via or a hole
+    width: float  # mm; the drill for a via or a hole
+    section: float  # mm² of copper
+    amps: float
 
 
 class Network:
@@ -36,6 +51,7 @@ class Network:
         self.joined = []  # pairs of nodes at the same voltage
         self.pad_node = {}  # id(pad): node
         self.heights = layer_depths(board)
+        self.barrels, self.strips, self.grids = [], [], []  # where flows() looks
 
     def _nodes(self, count):
         first = self.size
@@ -59,8 +75,10 @@ class Network:
         barrels = [(v.at, v.size / 2, v.drill, self._span(v.layers)) for v in vias]
         barrels += [(p.at, min(p.size) / 2, p.drill, p.layers) for p in pads if p.drill and len(p.layers) > 1]
         barrel_nodes = [dict(zip(layers, self._nodes(len(layers)))) for *_, layers in barrels]
-        for (_, _, drill, layers), nodes in zip(barrels, barrel_nodes):
+        for number, ((at, _, drill, layers), nodes) in enumerate(zip(barrels, barrel_nodes)):
             wall = math.pi * (drill + self.plating) * self.plating
+            ohms = [self.rho * abs(self.heights[a] - self.heights[b]) / wall for a, b in zip(layers, layers[1:])]
+            self.barrels.append(("via" if number < len(vias) else "hole", at, drill, wall, [nodes[n] for n in layers], ohms))
             for a, b in zip(layers, layers[1:]):
                 self.add_resistor(nodes[a], nodes[b], self.rho * abs(self.heights[a] - self.heights[b]) / wall)
 
@@ -88,6 +106,7 @@ class Network:
             count = max(2, math.ceil(math.hypot(x1 - x0, y1 - y0) / TRACK_STEP) + 1)
             contacts += [(x, y, width / 2) for x, y in zip(np.linspace(x0, x1, count), np.linspace(y0, y1, count))]
         grid = _Grid(self, fills, self._sheet(layer), contacts)
+        self.grids.append((layer, grid))
         ends = pieces[:, :4].reshape(-1, 2)
         spots = np.concatenate([ends, np.array([p.at for p in pads] + [b[0] for b in barrels]).reshape(-1, 2)])
         nodes = np.concatenate([self._nodes(len(ends)), [self.pad_node[id(p)] for p in pads],
@@ -123,11 +142,29 @@ class Network:
             # Track inside a copper area of its own net adds no copper.
             real = ~same & ~(inside[:-1] & inside[1:])
             if real.any():
-                self.resistors.append((chain[:-1][real], chain[1:][real],
-                                       self._sheet(layer) * width / gaps[real]))
+                siemens = self._sheet(layer) * width / gaps[real]
+                self.resistors.append((chain[:-1][real], chain[1:][real], siemens))
+                self.strips.append((layer, width, chain[:-1][real], chain[1:][real], siemens,
+                                    (places[:-1] + places[1:])[real] / 2))
 
     def _join(self, node, others):
         self.joined += [(node, o) for o in others]
+
+    def flows(self, volts):
+        """The current in every via and track piece, and in the narrow parts of copper areas."""
+        for kind, at, drill, wall, nodes, ohms in self.barrels:
+            v = volts[nodes]
+            amps = [abs(a - b) / r for a, b, r in zip(v, v[1:], ohms) if r > 0 and not math.isnan(a - b)]
+            if amps:
+                yield Flow(kind, at, "", drill, wall, float(max(amps)))
+        for layer, width, a, b, siemens, places in self.strips:
+            amps = np.nan_to_num(np.abs(volts[a] - volts[b]) * siemens)
+            worst = int(np.argmax(amps))
+            yield Flow("track", tuple(map(float, places[worst])), layer, float(width),
+                       float(width) * self._sheet(layer) * self.rho, float(amps[worst]))
+        for layer, grid in self.grids:
+            for at, width, amps in grid.necks(volts, self._sheet(layer)):
+                yield Flow("copper area", at, layer, width, width * self._sheet(layer) * self.rho, amps)
 
     def solve(self, held, currents):
         """Voltage of every node; nan where no path leads to a held node.
@@ -213,6 +250,39 @@ class _Grid:
             merged = minimum_filter(clear, 2 * MARGIN + 1, mode="constant", cval=False)
             level[np.repeat(np.repeat(merged, 2 ** n, axis=0), 2 ** n, axis=1)] = n
         return level
+
+    def necks(self, volts, sheet):
+        """(place, width, amps) along the middle of the narrow parts."""
+        if not self.node.size:
+            return []
+        node, filled = self.node, self.node >= 0
+        clear = distance_transform_edt(np.pad(filled, 1))[1:-1, 1:-1]
+        widths = (2 * clear - 0.5) * self.cell  # half a cell between an odd and an even count
+        middle = filled & (clear >= maximum_filter(clear, 3) - 1e-9) & (widths <= NARROW)
+        rows, columns = np.nonzero(middle)
+        if not len(rows):
+            return []
+        # The current through each block, from the faces it shares with its neighbours.
+        used, number = np.unique(node[filled], return_inverse=True)
+        index = np.full(node.shape, -1)
+        index[filled] = number
+        cells = np.bincount(number)
+        v = volts[used]
+        side = np.sqrt(cells)
+        density = np.zeros(len(used))
+        for near, far in ((np.s_[:, :-1], np.s_[:, 1:]), (np.s_[:-1], np.s_[1:])):
+            a, b = index[near], index[far]
+            both = (a >= 0) & (b >= 0) & (a != b)
+            a, b = a[both], b[both]
+            amps = np.nan_to_num(sheet * 2 / (side[a] + side[b]) * (v[a] - v[b]))
+            through = np.bincount(a, amps, len(used)) + np.bincount(b, amps, len(used))
+            density += (through / 2 / (side * self.cell)) ** 2
+        amps = np.sqrt(density)[index[rows, columns]] * widths[rows, columns]
+        # Only the busiest of each width can matter.
+        order = np.argsort(-amps, kind="stable")
+        _, first = np.unique(np.round(widths[rows, columns][order], 2), return_index=True)
+        return [((float(self.origin[0] + (columns[i] + 0.5) * self.cell), float(self.origin[1] + (rows[i] + 0.5) * self.cell)),
+                 float(widths[rows[i], columns[i]]), float(amps[i])) for i in order[first]]
 
     def _index(self, points):
         return np.floor((np.asarray(points) - self.origin) / self.cell).astype(int).T
